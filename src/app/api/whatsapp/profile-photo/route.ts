@@ -16,6 +16,7 @@ import { NextResponse } from 'next/server'
 import { getRequestAuth } from '@/lib/supabase/request-auth'
 import { corsPreflight, withCors } from '@/lib/cors'
 import { decrypt } from '@/lib/whatsapp/encryption'
+import { supabaseAdmin } from '@/lib/flows/admin-client'
 import { getLineById, getPrimaryLine } from '@/lib/whatsapp/lines'
 import { FOTO_MAX_BYTES, imagenDeDataUrl, ponerFotoDePerfil } from '@/lib/whatsapp/profile-picture'
 
@@ -36,15 +37,33 @@ export async function POST(request: Request) {
     .eq('user_id', user.id)
     .maybeSingle()
   if (!perfil?.account_id) return responder(request, { ok: false, error: 'Tu usuario no está en ninguna cuenta.' }, 403)
-  if (!['owner', 'admin'].includes(String(perfil.account_role))) {
-    return responder(request, { ok: false, error: 'Sólo el dueño o un administrador cambia la foto del WhatsApp.' }, 403)
-  }
 
   let cuerpo: { imagen?: unknown; line_id?: unknown }
   try {
     cuerpo = await request.json()
   } catch {
     return responder(request, { ok: false, error: 'Pedido inválido.' }, 400)
+  }
+
+  // Su WhatsApp personal (116) lo cambia solo su dueño; las líneas del negocio,
+  // el dueño de la cuenta o un administrador.
+  let personal: { phone_number_id?: string | null; access_token?: string | null } | null = null
+  if (typeof cuerpo.line_id === 'string' && cuerpo.line_id) {
+    const { data } = await supabaseAdmin()
+      .from('whatsapp_config')
+      .select('phone_number_id, access_token, line_kind, owner_user_id')
+      .eq('id', cuerpo.line_id)
+      .eq('account_id', perfil.account_id)
+      .maybeSingle()
+    if (data?.line_kind === 'personal') {
+      if (data.owner_user_id !== user.id) {
+        return responder(request, { ok: false, error: 'Solo su dueño cambia la foto de su WhatsApp personal.' }, 403)
+      }
+      personal = data
+    }
+  }
+  if (!personal && !['owner', 'admin'].includes(String(perfil.account_role))) {
+    return responder(request, { ok: false, error: 'Sólo el dueño o un administrador cambia la foto del WhatsApp.' }, 403)
   }
   const imagen = imagenDeDataUrl(cuerpo.imagen)
   if (!imagen) return responder(request, { ok: false, error: 'La foto tiene que ser JPEG o PNG.' }, 400)
@@ -60,9 +79,9 @@ export async function POST(request: Request) {
   // Con varias líneas por cuenta: la indicada en `line_id` (si viene) o la principal.
   let config: { phone_number_id?: string | null; access_token?: string | null } | null
   try {
-    config = typeof cuerpo.line_id === 'string' && cuerpo.line_id
+    config = personal ?? (typeof cuerpo.line_id === 'string' && cuerpo.line_id
       ? await getLineById(supabase, perfil.account_id as string, cuerpo.line_id)
-      : await getPrimaryLine(supabase, perfil.account_id as string)
+      : await getPrimaryLine(supabase, perfil.account_id as string))
   } catch {
     return responder(request, { ok: false, error: 'No se pudo leer la línea de WhatsApp.' }, 500)
   }

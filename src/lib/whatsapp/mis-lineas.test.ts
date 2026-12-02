@@ -53,3 +53,19 @@ describe('choqueDeLinea', () => {
     expect(choqueDeLinea(false, 'dueno', 'p-ana', lineas)).toMatch(/personal/)
   })
 })
+
+import { nombreDeLinea } from './mis-lineas'
+
+describe('número y nombre interno', () => {
+  it('pone el número que le pasan y null si no lo hay', () => {
+    const v = lineasVisibles([{ ...base, id: 'n' }, { ...base, id: 'm', is_primary: false }], 'x', { n: '+51 944 585 122' })
+    expect(v.map((l) => l.numero)).toEqual(['+51 944 585 122', null])
+  })
+
+  it('limpia el nombre y rechaza vacío, largo o no texto', () => {
+    expect(nombreDeLinea('  Mi   personal ')).toBe('Mi personal')
+    expect(nombreDeLinea('   ')).toBeNull()
+    expect(nombreDeLinea('x'.repeat(41))).toBeNull()
+    expect(nombreDeLinea(7)).toBeNull()
+  })
+})

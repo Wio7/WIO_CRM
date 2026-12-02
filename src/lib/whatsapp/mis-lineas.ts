@@ -14,13 +14,14 @@ export type Linea = {
 };
 
 /** Pura: qué líneas ve esta persona y cómo se muestran. */
-export function lineasVisibles(lineas: Linea[], userId: string) {
+export function lineasVisibles(lineas: Linea[], userId: string, numeros: Record<string, string | null> = {}) {
   return lineas
     .filter((l) => l.line_kind !== "personal" || l.owner_user_id === userId)
     .filter((l) => !l.disconnected_at)
     .map((l) => ({
       id: l.id,
       nombre: l.line_name,
+      numero: numeros[l.id] ?? null,
       tipo: l.line_kind === "personal" ? "personal" : "asistente",
       principal: l.is_primary,
       conectada: l.status === "connected",
@@ -28,6 +29,13 @@ export function lineasVisibles(lineas: Linea[], userId: string) {
       historial: l.history_sync_status,
     }))
     .sort((a, b) => (a.tipo === b.tipo ? Number(b.principal) - Number(a.principal) : a.tipo === "asistente" ? -1 : 1));
+}
+
+/** Pura: el nombre interno de una línea (solo lo ve el equipo), limpio, o null si no sirve. */
+export function nombreDeLinea(v: unknown): string | null {
+  if (typeof v !== "string") return null;
+  const limpio = v.trim().replace(/\s+/g, " ");
+  return limpio.length >= 1 && limpio.length <= 40 ? limpio : null;
 }
 
 type LineaDeAlta = { phone_number_id: string; line_kind?: string | null; owner_user_id?: string | null; disconnected_at?: string | null }
