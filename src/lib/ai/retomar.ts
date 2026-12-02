@@ -15,6 +15,7 @@
 
 import { supabaseAdmin } from './admin-client'
 import { loadAiConfig } from './config'
+import { iaPrendidaEnElHilo } from './interruptores'
 import { buildConversationContext } from './context'
 import { generateReply } from './generate'
 import { buildSystemPrompt } from './defaults'
@@ -40,6 +41,7 @@ export async function retomarConLaIa(args: {
 
     const config = await loadAiConfig(db, accountId)
     if (!config || !config.autoReplyEnabled) return false
+    if (!(await iaPrendidaEnElHilo(db, accountId, conversationId))) return false
 
     const [{ data: conv }, { data: cuenta }] = await Promise.all([
       db

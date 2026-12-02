@@ -22,6 +22,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 
 import { loadAiConfig } from './config'
+import { iaPrendidaEnElHilo } from './interruptores'
 import { buildConversationContext } from './context'
 import { generateReply } from './generate'
 import { buildSystemPrompt } from './defaults'
@@ -134,6 +135,7 @@ async function unaConversacion(
 ): Promise<{ escrito: boolean; avisado: boolean }> {
   const nada = { escrito: false, avisado: false }
   if (!conv.contact_id) return nada
+  if (!(await iaPrendidaEnElHilo(db, conv.account_id, conv.id))) return nada
 
   // Dos toques seguidos, no.
   if (conv.followup_last_at && Date.now() - Date.parse(conv.followup_last_at) < MINIMO_ENTRE_TOQUES_MIN * 60_000) {
