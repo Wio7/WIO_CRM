@@ -58,6 +58,11 @@ export async function GET(request: Request) {
     instagram: ia?.ai_instagram !== false,
     messenger: ia?.ai_messenger !== false,
     puedeEditarNegocio: yo.esJefe,
+    // Públicos (los usa el botón de Meta); la app no tiene que repetirlos.
+    meta: {
+      appId: process.env.NEXT_PUBLIC_META_APP_ID ?? null,
+      configId: process.env.NEXT_PUBLIC_META_ES_CONFIG_ID ?? null,
+    },
   });
 }
 
