@@ -103,6 +103,9 @@ export async function middleware(request: NextRequest) {
     '/api/whatsapp/profile-photo',
     '/api/whatsapp/calidad',
     '/api/whatsapp/plantillas',
+    // 116: franjas de WhatsApp, IA por canal y conectar el WhatsApp personal.
+    '/api/whatsapp/mis-lineas',
+    '/api/whatsapp/embedded-signup',
   ]
   const viaBearer =
     (request.method === 'OPTIONS' ||
