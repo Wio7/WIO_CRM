@@ -20,11 +20,13 @@ const DOMINIO_PROPIO = 'wiocompany.com';
 
 // Apps propias en vercel.app que piden el relevo de sesión hacia otra app.
 // Administración abre Golden Caja para registrar la caja chica; Gerencia y
-// Cobranzas llaman a los avisos al celular (/api/golden/aviso-*).
+// Cobranzas llaman a los avisos al celular (/api/golden/aviso-*); Golden Legal
+// abre las otras apps desde su selector "Mis áreas" (2026-12-02).
 const APPS_PROPIAS = [
   'https://administracion-golden.vercel.app',
   'https://gerencia-golden.vercel.app',
   'https://cobranzasgolden.vercel.app',
+  'https://golden-legal.vercel.app',
 ];
 
 function allowedOrigins(): string[] {
