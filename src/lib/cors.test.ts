@@ -23,6 +23,11 @@ describe('origenPermitido', () => {
     expect(origenPermitido(null)).toBe(false)
   })
 
+  it('deja entrar a la app de Susan en su dominio de Vercel, no a otras de vercel.app', () => {
+    expect(origenPermitido('https://app-susan.vercel.app')).toBe(true)
+    expect(origenPermitido('https://app-susan-otra.vercel.app')).toBe(false)
+  })
+
   it('sigue leyendo la lista exacta de APP_CORS_ORIGINS', () => {
     vi.stubEnv('APP_CORS_ORIGINS', 'https://golden-habitat-studios.vercel.app, https://app.cliente.pe/')
     expect(origenPermitido('https://golden-habitat-studios.vercel.app')).toBe(true)
