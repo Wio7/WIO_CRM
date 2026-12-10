@@ -25,6 +25,7 @@ import {
   sendTextMessage,
   sendTemplateMessage,
   sendMediaMessage,
+  sendLocationMessage,
   type MediaKind,
 } from '@/lib/whatsapp/meta-api';
 import { decrypt, encrypt, isLegacyFormat } from '@/lib/whatsapp/encryption';
@@ -47,8 +48,25 @@ export const MEDIA_KINDS = ['image', 'video', 'document', 'audio'] as const;
 export const VALID_MESSAGE_TYPES = [
   'text',
   'template',
+  'location',
   ...MEDIA_KINDS,
 ] as const;
+
+/** Ubicación nativa de WhatsApp (tarjeta de mapa que se toca y abre Maps). */
+export interface UbicacionMensaje {
+  latitude: number;
+  longitude: number;
+  name?: string | null;
+  address?: string | null;
+}
+
+/** Texto guardado en `messages.content_text`: el mismo formato que las ubicaciones que llegan. */
+export function textoDeUbicacion(u: UbicacionMensaje): string {
+  return [u.name, u.address, `${u.latitude},${u.longitude}`].filter(Boolean).join(' - ');
+}
+
+const enlaceMaps = (u: UbicacionMensaje) =>
+  `https://www.google.com/maps/search/?api=1&query=${u.latitude},${u.longitude}`;
 
 /**
  * Typed failure with a machine `code` and a suggested HTTP `status`.
@@ -79,6 +97,8 @@ export interface SendMessageParams {
   /** Structured template params (header/body/buttons). */
   templateMessageParams?: unknown;
   replyToMessageId?: string | null;
+  /** Solo con messageType 'location'. */
+  location?: UbicacionMensaje | null;
 }
 
 export interface SendMessageResult {
@@ -108,8 +128,18 @@ export function validateSendMessageParams(params: {
   contentText?: string | null;
   mediaUrl?: string | null;
   templateName?: string | null;
+  location?: UbicacionMensaje | null;
 }): void {
-  const { messageType, contentText, mediaUrl, templateName } = params;
+  const { messageType, contentText, mediaUrl, templateName, location } = params;
+
+  if (messageType === 'location') {
+    const ok = location
+      && Number.isFinite(Number(location.latitude)) && Math.abs(Number(location.latitude)) <= 90
+      && Number.isFinite(Number(location.longitude)) && Math.abs(Number(location.longitude)) <= 180;
+    if (!ok) {
+      throw new SendMessageError('bad_request', 'location { latitude, longitude } is required for location messages', 400);
+    }
+  }
 
   if (!messageType) {
     throw new SendMessageError('bad_request', 'message_type is required', 400);
@@ -169,10 +199,13 @@ export async function sendMessageToConversation(
   accountId: string,
   params: SendMessageParams
 ): Promise<SendMessageResult> {
-  const {
-    conversationId,
+  const { location } = params;
+  let {
     messageType,
     contentText,
+  } = params;
+  const {
+    conversationId,
     mediaUrl,
     filename,
     templateName,
@@ -190,7 +223,7 @@ export async function sendMessageToConversation(
     );
   }
 
-  validateSendMessageParams({ messageType, contentText, mediaUrl, templateName });
+  validateSendMessageParams({ messageType, contentText, mediaUrl, templateName, location });
 
   const isMediaKind = (MEDIA_KINDS as readonly string[]).includes(messageType);
 
@@ -211,6 +244,25 @@ export async function sendMessageToConversation(
   // Messenger o Instagram (053): el contacto no tiene celular, se le
   // contesta por la red por la que escribió.
   const canal = canalDe(conversation);
+
+  // Ubicación: tarjeta nativa solo existe en WhatsApp. En las demás redes
+  // (y en la app) sale como texto con el enlace de Maps.
+  let ubicacion: UbicacionMensaje | null = null;
+  if (messageType === 'location' && location) {
+    ubicacion = {
+      latitude: Number(location.latitude),
+      longitude: Number(location.longitude),
+      name: location.name?.trim() || null,
+      address: location.address?.trim() || null,
+    };
+    if (canal !== 'whatsapp') {
+      messageType = 'text';
+      contentText = [ubicacion.name, ubicacion.address, enlaceMaps(ubicacion)].filter(Boolean).join('\n');
+      ubicacion = null;
+    } else {
+      contentText = textoDeUbicacion(ubicacion);
+    }
+  }
 
   // Correo (054): la respuesta sale desde el Gmail conectado, en el hilo.
   if (canal === 'correo' && messageType === 'text') {
@@ -454,6 +506,19 @@ export async function sendMessageToConversation(
         template: templateRow ?? undefined,
         messageParams: templateMessageParams ?? undefined,
         params: templateParams || [],
+        contextMessageId,
+      });
+      return result.messageId;
+    }
+    if (ubicacion) {
+      const result = await sendLocationMessage({
+        phoneNumberId: config.phone_number_id,
+        accessToken,
+        to: phone,
+        latitude: ubicacion.latitude,
+        longitude: ubicacion.longitude,
+        name: ubicacion.name || undefined,
+        address: ubicacion.address || undefined,
         contextMessageId,
       });
       return result.messageId;
