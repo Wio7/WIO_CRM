@@ -83,7 +83,7 @@ const { __resetRateLimitForTests } = await import("@/lib/rate-limit");
 
 const BRYCE = "00000000-0000-0000-0000-000000000001";
 const GOLDEN = "00000000-0000-0000-0000-000000000011";
-const MENU = ["modo:gerencia", "modo:caja", "modo:app", "modo:legal"];
+const MENU = ["modo:gerencia", "modo:app", "modo:administracion", "modo:cobranzas", "modo:legal", "modo:marketing", "modo:tecnica", "modo:caja"];
 const hoy = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Lima" }).format(new Date());
 const vista = {
   day: hoy,
@@ -155,7 +155,7 @@ describe("el equipo en el número de WhatsApp", () => {
   it("sin Golden Legal encendido, el menú no lo ofrece", async () => {
     tablas.legal_enabled_accounts = [];
     await escribe({ text: { body: "hola" } });
-    expect(botones()).toEqual(["modo:gerencia", "modo:caja", "modo:app"]);
+    expect(botones()).toEqual(["modo:gerencia", "modo:app", "modo:administracion", "modo:cobranzas", "modo:marketing", "modo:tecnica", "modo:caja"]);
   });
 
   it("elegir Caja saluda con el resumen y contesta lo que había preguntado", async () => {

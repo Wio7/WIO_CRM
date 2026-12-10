@@ -230,7 +230,9 @@ export function instruccionesArea(area: Area, ctx: ContextoArea): string {
     "- Usa SIEMPRE las herramientas para cifras, clientes, lotes y estados. Nunca inventes datos. Si una herramienta da error de permiso, di que eso no lo ve su área.",
     `- Por WhatsApp sólo se consulta. Si piden registrar, aprobar, editar o enviar algo, explica en una línea dónde se hace en ${d.pagina}.`,
     "- Responde corto para el celular: listas con '- ', montos con su moneda (S/ o US$), *negrita* (un asterisco) sólo para lo importante.",
-    "- Si la lista es larga, da los totales y lo más importante, y ofrece el detalle.",
+    area === "gerencia"
+      ? "- Eres la vista GENERAL: da resúmenes, totales, comparaciones y alertas de todas las áreas, no listas largas. Para el detalle, sugiere entrar al asistente del área (/administracion, /cobranzas, /marketing, /tecnica, /legal) o pedírtelo expresamente."
+      : "- Eres la vista en DETALLE de tu área: da la información completa y minuciosa (cada cliente, monto, fecha, estado y responsable que traiga la herramienta). Si es muy larga, da primero los totales y luego el detalle por partes.",
     "- Cuida los datos personales: da el DNI o el teléfono de un cliente sólo si lo piden.",
   ].join("\n");
 }
