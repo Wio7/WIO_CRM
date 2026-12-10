@@ -64,7 +64,11 @@ const sendTextMessage = vi.fn<(a: { text: string }) => Promise<{ messageId: stri
 const sendInteractiveButtons = vi.fn<(a: { buttons: { id: string }[] }) => Promise<{ messageId: string }>>(async () => ({
   messageId: "out",
 }));
-vi.mock("@/lib/whatsapp/meta-api", () => ({ sendTextMessage, sendInteractiveButtons }));
+// La lista (más de 3 asistentes) se registra como botones, para mirar sólo los ids.
+const sendInteractiveList = vi.fn(async (a: { sections: { rows: { id: string }[] }[] }) =>
+  sendInteractiveButtons({ buttons: a.sections.flatMap((s) => s.rows) }),
+);
+vi.mock("@/lib/whatsapp/meta-api", () => ({ sendTextMessage, sendInteractiveButtons, sendInteractiveList }));
 const transcribirAudioDeWhatsApp = vi.fn(async () => "gasto de 120 soles en gas para el restaurante por yape");
 vi.mock("@/lib/ai/transcribir", () => ({ transcribirAudioDeWhatsApp }));
 const conversar = vi.fn();
@@ -79,7 +83,7 @@ const { __resetRateLimitForTests } = await import("@/lib/rate-limit");
 
 const BRYCE = "00000000-0000-0000-0000-000000000001";
 const GOLDEN = "00000000-0000-0000-0000-000000000011";
-const MENU = ["modo:caja", "modo:app", "modo:legal"];
+const MENU = ["modo:gerencia", "modo:caja", "modo:app", "modo:legal"];
 const hoy = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Lima" }).format(new Date());
 const vista = {
   day: hoy,
@@ -151,7 +155,7 @@ describe("el equipo en el número de WhatsApp", () => {
   it("sin Golden Legal encendido, el menú no lo ofrece", async () => {
     tablas.legal_enabled_accounts = [];
     await escribe({ text: { body: "hola" } });
-    expect(botones()).toEqual(["modo:caja", "modo:app"]);
+    expect(botones()).toEqual(["modo:gerencia", "modo:caja", "modo:app"]);
   });
 
   it("elegir Caja saluda con el resumen y contesta lo que había preguntado", async () => {
@@ -309,5 +313,39 @@ describe("el equipo en el número de WhatsApp", () => {
         : { data: { ...vista, isOwner: false, boxes: [] }, error: null },
     );
     expect(await escribe({ text: { body: "hola" } })).toBe(false);
+  });
+});
+
+describe("asistentes por área", () => {
+  const STHE = "00000000-0000-0000-0000-000000000002";
+  beforeEach(() => {
+    rpc.mockImplementation(async (nombre: string, args: { p_phone?: string; p_call?: string }) => {
+      if (nombre === "whatsapp_team_member") {
+        return { data: args.p_phone === "51911222333" ? [{ user_id: STHE, name: "Sthefany" }] : [], error: null };
+      }
+      return { data: null, error: { message: "sin cajas" } };
+    });
+    rpcPersona.mockImplementation(async (nombre: string) =>
+      nombre === "flujo_rol" ? { data: "cobranzas", error: null } : { data: [{ cliente: "ROSA" }], error: null },
+    );
+  });
+  const deSthe = (mensaje: Record<string, unknown>) =>
+    atenderEquipo({ mensaje: { id: `wamid.${++n}`, from: "51911222333", type: "text", ...mensaje }, accountId: GOLDEN, phoneNumberId: "pn", accessToken: "tok" });
+
+  it("Cobranzas entra directo a su asistente y sólo con sus herramientas", async () => {
+    conversar.mockResolvedValueOnce("Rosa debe 2 cuotas.");
+    expect(await deSthe({ text: { body: "¿cuánto debe Rosa?" } })).toBe(true);
+    expect(sendInteractiveButtons).not.toHaveBeenCalled();
+    expect(textos()[0]).toContain("Golden Cobranzas");
+    expect(textos().at(-1)).toContain("Rosa debe 2 cuotas.");
+    const nombres = (conversar.mock.calls[0][0].herramientas as { function: { name: string } }[]).map((h) => h.function.name);
+    expect(nombres).toContain("clientes_y_cuotas");
+    expect(nombres).not.toContain("caja_del_mes");
+    expect(tablas.whatsapp_team_messages?.map((m) => m.mode)).toEqual(["cobranzas", "cobranzas"]);
+  });
+
+  it("no puede pedir el asistente de otra área", async () => {
+    await deSthe({ text: { body: "/gerencia" } });
+    expect(textos().at(-1)).toContain("No tienes acceso a Golden Gerencia");
   });
 });

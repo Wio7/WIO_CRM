@@ -27,9 +27,10 @@ import { conversar, responder, ErrorAsistente } from "@/lib/assistant/run";
 import { transcribirAudioDeWhatsApp } from "@/lib/ai/transcribir";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { normalizePhone } from "@/lib/whatsapp/phone-utils";
-import { sendInteractiveButtons, sendTextMessage } from "@/lib/whatsapp/meta-api";
+import { sendInteractiveButtons, sendInteractiveList, sendTextMessage } from "@/lib/whatsapp/meta-api";
 
 import { comoLaPersona, ejecutorCaja, herramientasCaja, instruccionesCaja, type ContextoCaja } from "./caja";
+import { AREAS, areaDelRol, ejecutorArea, herramientasArea, instruccionesArea, saludoArea, type Area } from "./areas";
 import { HERRAMIENTAS_LEGAL, ejecutorLegal, fotoLegal, instruccionesLegal, saludoLegal } from "./legal";
 import { clienteDeLaPersona } from "./sesion";
 import {
@@ -47,6 +48,7 @@ import {
 } from "./texto";
 
 const MENSAJES_DE_MEMORIA = 16;
+const esArea = (m: Modo): m is Area => (AREAS as readonly string[]).includes(m);
 const LIMITE = { limit: 20, windowMs: 60_000 };
 /** Sin escribir por más de esto, la conversación vuelve a empezar con el menú. */
 export const PAUSA_PARA_REINICIAR_MS = 60 * 60 * 1000;
@@ -92,9 +94,20 @@ async function quienEs(db: SupabaseClient, accountId: string, miembro: { user_id
     db.from("legal_enabled_accounts").select("account_id").eq("account_id", accountId).maybeSingle(),
     db.from("legal_members").select("user_id").eq("account_id", accountId).eq("user_id", miembro.user_id).maybeSingle(),
   ]);
+  // Su área en el ERP (flujo_rol, con su sesión): decide el asistente de área.
+  let rol: string | null = null;
+  try {
+    const { data } = await (await clienteDeLaPersona(miembro.user_id)).rpc("flujo_rol");
+    rol = typeof data === "string" ? data : null;
+  } catch {
+    // Sin sesión o sin la función: sólo los asistentes de siempre.
+  }
+  const area = areaDelRol(esDueno ? "gerencia" : rol);
   const modos: Modo[] = [];
+  if (area === "gerencia") modos.push("gerencia");
+  else if (area) modos.push(area);
   if (vista?.boxes.length) modos.push("caja");
-  if (esDueno) modos.push("app");
+  if (esDueno || rol === "ventas") modos.push("app");
   if (legalEncendido && (esDueno || equipoLegal)) modos.push("legal");
   return { userId: miembro.user_id, nombre: miembro.name, accountId, modos, esDueno, vista };
 }
@@ -214,6 +227,11 @@ class Turno {
       case "caja":
       case "app":
       case "legal":
+      case "administracion":
+      case "cobranzas":
+      case "gerencia":
+      case "marketing":
+      case "tecnica":
         if (!this.persona.modos.includes(comando)) {
           await this.enviar(`No tienes acceso a ${MODOS[comando].nombre} por WhatsApp.`);
           return;
@@ -265,6 +283,19 @@ class Turno {
   private async abrir() {
     if (this.persona.modos.length === 1) return this.elegir(this.persona.modos[0]);
     const espera = this.sesion.pending_question ? "\n\nTe contesta el que elijas." : "";
+    // WhatsApp admite hasta 3 botones; con más asistentes va una lista.
+    if (this.persona.modos.length > 3) {
+      await sendInteractiveList({
+        phoneNumberId: this.e.phoneNumberId,
+        accessToken: this.e.accessToken,
+        to: this.e.mensaje.from,
+        bodyText: `Hola, ${this.persona.nombre}. ¿Con qué asistente quieres hablar?${espera}`,
+        footerText: "Cambia cuando quieras con /menu",
+        buttonLabel: "Ver asistentes",
+        sections: [{ title: "Asistentes", rows: this.persona.modos.map((m) => ({ id: `modo:${m}`, title: MODOS[m].boton })) }],
+      });
+      return;
+    }
     await sendInteractiveButtons({
       phoneNumberId: this.e.phoneNumberId,
       accessToken: this.e.accessToken,
@@ -330,6 +361,10 @@ class Turno {
       );
       return;
     }
+    if (esArea(modo)) {
+      await this.enviar(`${MODOS[modo].marca}\n${saludoArea(modo, nombre)}`);
+      return;
+    }
     try {
       const foto = await fotoLegal(await clienteDeLaPersona(this.persona.userId));
       await this.enviar(`${MODOS.legal.marca}\n${saludoLegal(nombre, foto)}`);
@@ -359,6 +394,18 @@ class Turno {
             pregunta,
           });
           propuesta = caja.propuesta();
+        } else if (esArea(modo)) {
+          const db = await clienteDeLaPersona(this.persona.userId);
+          const ctx = { db, nombre: this.persona.nombre };
+          respuesta = await conversar({
+            db,
+            accountId: this.persona.accountId,
+            sistema: instruccionesArea(modo, ctx),
+            herramientas: herramientasArea(modo),
+            ejecutar: ejecutorArea(modo, ctx),
+            historial,
+            pregunta,
+          });
         } else {
           const db = await clienteDeLaPersona(this.persona.userId);
           const ctx = { db, nombre: this.persona.nombre };
@@ -443,7 +490,7 @@ class Turno {
   }
 
   /** El hilo del modo desde que empezó esta conversación. */
-  private async hilo(modo: "caja" | "legal") {
+  private async hilo(modo: Exclude<Modo, "app">) {
     let consulta = this.db
       .from("whatsapp_team_messages")
       .select("role, content")
@@ -458,7 +505,7 @@ class Turno {
   }
 
   private async tocoBoton(id: string) {
-    const modo = id.match(/^modo:(caja|app|legal)$/)?.[1] as Modo | undefined;
+    const modo = id.match(/^modo:(caja|app|legal|administracion|cobranzas|gerencia|marketing|tecnica)$/)?.[1] as Modo | undefined;
     if (modo) {
       if (!this.persona.modos.includes(modo)) return this.abrir();
       if (modo === "app") return this.preguntarComoEscribe();
@@ -538,7 +585,7 @@ class Turno {
     }
   }
 
-  private async recordar(modo: "caja" | "legal", role: "user" | "assistant", content: string) {
+  private async recordar(modo: Exclude<Modo, "app">, role: "user" | "assistant", content: string) {
     const { error } = await this.db.from("whatsapp_team_messages").insert({
       account_id: this.persona.accountId,
       user_id: this.persona.userId,

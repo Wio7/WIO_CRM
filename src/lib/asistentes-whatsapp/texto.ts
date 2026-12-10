@@ -6,15 +6,22 @@
 
 import { RUBRO_ETIQUETAS, type Rubro } from "@/lib/cash/clasificar";
 
+import { DEF_AREAS, type Area } from "./areas";
+
 export const MARCA_CAJA = "💼 Caja";
 
-export type Modo = "caja" | "app" | "legal";
+export type Modo = "caja" | "app" | "legal" | Area;
 
 /** Cada respuesta empieza con la marca de su modo, para saber dónde se está. */
 export const MODOS: Record<Modo, { marca: string; boton: string; nombre: string }> = {
   caja: { marca: MARCA_CAJA, boton: "💼 Golden Caja", nombre: "Golden Caja" },
   app: { marca: "🏠 App", boton: "🏠 Golden App", nombre: "Golden App" },
   legal: { marca: "⚖️ Legal", boton: "⚖️ Golden Legal", nombre: "Golden Legal" },
+  administracion: DEF_AREAS.administracion,
+  cobranzas: DEF_AREAS.cobranzas,
+  gerencia: DEF_AREAS.gerencia,
+  marketing: DEF_AREAS.marketing,
+  tecnica: DEF_AREAS.tecnica,
 };
 
 /** El Asistente Golden escribe **negrita** de Markdown; WhatsApp la quiere con un asterisco. */
@@ -156,7 +163,7 @@ export function textoDelBorrador(b: Borrador): string {
   return lineas.join("\n");
 }
 
-export type Comando = "menu" | "caja" | "app" | "legal" | "cliente" | "salir" | "olvidar" | "resumen";
+export type Comando = "menu" | "caja" | "app" | "legal" | Area | "cliente" | "salir" | "olvidar" | "resumen";
 
 const COMANDOS: Record<string, Comando> = {
   menu: "menu",
@@ -164,6 +171,15 @@ const COMANDOS: Record<string, Comando> = {
   caja: "caja",
   app: "app",
   legal: "legal",
+  administracion: "administracion",
+  "administración": "administracion",
+  admin: "administracion",
+  cobranzas: "cobranzas",
+  cobranza: "cobranzas",
+  gerencia: "gerencia",
+  marketing: "marketing",
+  tecnica: "tecnica",
+  "técnica": "tecnica",
   cliente: "cliente",
   salir: "salir",
   olvidar: "olvidar",
