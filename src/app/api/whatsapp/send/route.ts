@@ -94,6 +94,7 @@ async function handlePost(request: Request): Promise<Response> {
       template_params,
       template_message_params,
       reply_to_message_id,
+      location,
     } = body
 
     if ((!conversationIdInput && !contact_id) || !message_type) {
@@ -115,6 +116,7 @@ async function handlePost(request: Request): Promise<Response> {
         contentText: content_text,
         mediaUrl: media_url,
         templateName: template_name,
+        location,
       })
     } catch (err) {
       if (err instanceof SendMessageError) {
@@ -216,6 +218,7 @@ async function handlePost(request: Request): Promise<Response> {
         templateParams: template_params,
         templateMessageParams: template_message_params,
         replyToMessageId: reply_to_message_id,
+        location,
       })
 
       return NextResponse.json({

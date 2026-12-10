@@ -273,6 +273,48 @@ export async function sendTextMessage(
   return { messageId: data.messages[0].id }
 }
 
+export interface SendLocationMessageArgs {
+  phoneNumberId: string
+  accessToken: string
+  to: string
+  latitude: number
+  longitude: number
+  name?: string
+  address?: string
+  contextMessageId?: string
+}
+
+/**
+ * Ubicación nativa: WhatsApp la muestra como tarjeta de mapa que se toca y
+ * abre Google Maps. Solo dentro de la ventana de 24 h, igual que el texto.
+ */
+export async function sendLocationMessage(
+  args: SendLocationMessageArgs
+): Promise<MetaSendResult> {
+  const { phoneNumberId, accessToken, to, latitude, longitude, name, address, contextMessageId } = args
+  const location: Record<string, unknown> = { latitude, longitude }
+  if (name) location.name = name
+  if (address) location.address = address
+  const body: Record<string, unknown> = {
+    messaging_product: 'whatsapp',
+    recipient_type: 'individual',
+    to,
+    type: 'location',
+    location,
+  }
+  if (contextMessageId) body.context = { message_id: contextMessageId }
+  const response = await fetch(`${META_API_BASE}/${phoneNumberId}/messages`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
+    body: JSON.stringify(body),
+  })
+  if (!response.ok) {
+    await throwMetaError(response, `Meta API error: ${response.status}`)
+  }
+  const data = await response.json()
+  return { messageId: data.messages[0].id }
+}
+
 export type MediaKind = 'image' | 'video' | 'document' | 'audio'
 
 export interface SendMediaMessageArgs {
