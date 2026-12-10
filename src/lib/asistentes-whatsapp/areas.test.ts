@@ -26,6 +26,13 @@ describe("asistentes por área", () => {
     expect(herramientasArea("marketing").map((h) => h.function.name)).not.toContain("caja_del_mes");
   });
 
+  it("Gerencia tiene las herramientas de todas las áreas", () => {
+    const gerencia = herramientasArea("gerencia").map((h) => h.function.name);
+    for (const area of ["administracion", "cobranzas", "marketing", "tecnica"] as const) {
+      for (const h of herramientasArea(area)) expect(gerencia).toContain(h.function.name);
+    }
+  });
+
   it("recorta listas largas", () => {
     const filas = Array.from({ length: 2000 }, (_, i) => ({ i, texto: "x".repeat(40) }));
     const r = recortarDatos(filas) as { total: number; mostrando: number };

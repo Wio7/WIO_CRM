@@ -185,12 +185,11 @@ export const DEF_AREAS: Record<Area, DefArea> = {
     marca: "📊 Gerencia",
     boton: "📊 Gerencia",
     nombre: "Golden Gerencia",
-    queHace: "lo que esperan tu aprobación, la cobranza por cuenta, Caja Ica, ventas, atrasos, marketing y Técnica",
-    pagina: "la página de Gerencia",
-    llamadas: [
-      "solicitudes_recibidas", "recaudo_por_cuenta", "recaudo_del_anio", "caja_del_mes", "ventas_recientes",
-      "clientes_y_cuotas", "resumen_marketing", "pedidos_tecnica", "solicitudes_enviadas",
-    ],
+    queHace:
+      "todas las áreas: lo que espera tu aprobación, Caja Ica, la cobranza (por cuenta, del año, atrasos y cartas), ventas, legalizaciones, marketing y Técnica",
+    pagina: "la página de Gerencia o la del área",
+    // Gerencia ve todas las áreas: todas las herramientas.
+    llamadas: Object.keys(L),
   },
   marketing: {
     marca: "📣 Marketing",
