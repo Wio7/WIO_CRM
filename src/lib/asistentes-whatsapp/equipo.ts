@@ -107,7 +107,8 @@ async function quienEs(db: SupabaseClient, accountId: string, miembro: { user_id
   if (area === "gerencia") modos.push("gerencia");
   else if (area) modos.push(area);
   if (vista?.boxes.length) modos.push("caja");
-  if (esDueno || rol === "ventas") modos.push("app");
+  // Ventas todavía no tiene asistentes por WhatsApp (Bryce, 2026-12-10).
+  if (esDueno) modos.push("app");
   if (legalEncendido && (esDueno || equipoLegal)) modos.push("legal");
   return { userId: miembro.user_id, nombre: miembro.name, accountId, modos, esDueno, vista };
 }
