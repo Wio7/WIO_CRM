@@ -104,12 +104,22 @@ async function quienEs(db: SupabaseClient, accountId: string, miembro: { user_id
   }
   const area = areaDelRol(esDueno ? "gerencia" : rol);
   const modos: Modo[] = [];
-  if (area === "gerencia") modos.push("gerencia");
-  else if (area) modos.push(area);
-  if (vista?.boxes.length) modos.push("caja");
-  // Ventas todavía no tiene asistentes por WhatsApp (Bryce, 2026-12-10).
-  if (esDueno) modos.push("app");
-  if (legalEncendido && (esDueno || equipoLegal)) modos.push("legal");
+  const legal = !!legalEncendido && (esDueno || area === "gerencia" || !!equipoLegal);
+  if (area === "gerencia") {
+    // Dueños y Gerencia (Bryce, 2026-12-10): Gerencia para el resumen general y
+    // cada área por separado para el detalle; Golden App trae lo de ventas.
+    modos.push("gerencia");
+    if (esDueno) modos.push("app");
+    modos.push("administracion", "cobranzas");
+    if (legal) modos.push("legal");
+    modos.push("marketing", "tecnica");
+    if (vista?.boxes.length) modos.push("caja");
+  } else {
+    if (area) modos.push(area);
+    if (vista?.boxes.length) modos.push("caja");
+    // Ventas todavía no tiene asistentes por WhatsApp (Bryce, 2026-12-10).
+    if (legal) modos.push("legal");
+  }
   return { userId: miembro.user_id, nombre: miembro.name, accountId, modos, esDueno, vista };
 }
 
