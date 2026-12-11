@@ -2,7 +2,10 @@ import { getMediaUrl } from './meta-api'
 
 export interface WhatsAppMessage {
   id: string
+  // Puede faltar si el cliente usa nombre de usuario de WhatsApp (118);
+  // entonces solo llega from_user_id (su BSUID).
   from: string
+  from_user_id?: string
   timestamp: string
   type: string
   text?: { body: string }

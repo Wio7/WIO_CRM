@@ -2,11 +2,9 @@ import { sendTextMessage, sendTemplateMessage } from '@/lib/whatsapp/meta-api'
 import { decrypt } from '@/lib/whatsapp/encryption'
 import { resolveSendLine } from '@/lib/whatsapp/lines'
 import {
-  sanitizePhoneForMeta,
-  isValidE164,
-  phoneVariants,
   isRecipientNotAllowedError,
 } from '@/lib/whatsapp/phone-utils'
+import { destinoDeContacto } from '@/lib/whatsapp/destino'
 import { supabaseAdmin } from './admin-client'
 
 // ------------------------------------------------------------
@@ -71,18 +69,22 @@ async function sendViaMeta(input: SendInput): Promise<{ whatsapp_message_id: str
   // new tenancy column.
   const { data: contact, error: contactErr } = await db
     .from('contacts')
-    .select('id, phone')
+    .select('id, phone, whatsapp_user_id')
     .eq('id', input.contactId)
     .eq('account_id', input.accountId)
     .maybeSingle()
-  if (contactErr || !contact?.phone) {
+  if (contactErr || !contact) {
     throw new Error('contact not found for this account')
   }
 
-  const sanitized = sanitizePhoneForMeta(contact.phone)
-  if (!isValidE164(sanitized)) {
-    throw new Error(`contact phone invalid: ${contact.phone}`)
+  // Número o id de usuario de WhatsApp si el cliente no dejó número (118).
+  const destino = destinoDeContacto(contact)
+  if (!destino.ok) {
+    throw new Error(destino.motivo === 'sin_destino'
+      ? 'contact not found for this account'
+      : `contact phone invalid: ${contact.phone}`)
   }
+  const sanitized = destino.destino
 
   // Sale por la línea de la conversación (o la principal si no hay).
   const config = await resolveSendLine(db, input.accountId, {
@@ -118,7 +120,7 @@ async function sendViaMeta(input: SendInput): Promise<{ whatsapp_message_id: str
   // Same phone-variant retry as /api/whatsapp/send — Meta sandbox and
   // numbers registered with/without a trunk 0 both require this to
   // reliably land a message.
-  const variants = phoneVariants(sanitized)
+  const variants = destino.variantes
   let workingPhone = sanitized
   let waMessageId = ''
   let lastError: unknown = null

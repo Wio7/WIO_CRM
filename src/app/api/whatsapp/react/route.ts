@@ -3,7 +3,7 @@ import { createClient } from '@/lib/supabase/server';
 import { sendReactionMessage } from '@/lib/whatsapp/meta-api';
 import { decrypt } from '@/lib/whatsapp/encryption';
 import { LineUnavailableError, resolveSendLine } from '@/lib/whatsapp/lines';
-import { sanitizePhoneForMeta } from '@/lib/whatsapp/phone-utils';
+import { destinoDeContacto } from '@/lib/whatsapp/destino';
 import {
   checkRateLimit,
   rateLimitResponse,
@@ -87,7 +87,7 @@ export async function POST(request: Request) {
 
     const { data: conversation, error: convError } = await supabase
       .from('conversations')
-      .select('id, account_id, contact:contacts(phone)')
+      .select('id, account_id, contact:contacts(phone, whatsapp_user_id)')
       .eq('id', targetMessage.conversation_id)
       .eq('account_id', accountId)
       .maybeSingle();
@@ -102,7 +102,8 @@ export async function POST(request: Request) {
     const contact = Array.isArray(conversation.contact)
       ? conversation.contact[0]
       : conversation.contact;
-    if (!contact?.phone) {
+    const destino = destinoDeContacto(contact);
+    if (!destino.ok) {
       return NextResponse.json(
         { error: 'Contact phone number not found' },
         { status: 400 },
@@ -131,7 +132,7 @@ export async function POST(request: Request) {
     }
 
     const accessToken = decrypt(config.access_token);
-    const sanitizedPhone = sanitizePhoneForMeta(contact.phone);
+    const sanitizedPhone = destino.destino;
 
     try {
       await sendReactionMessage({
