@@ -87,8 +87,10 @@ interface WhatsAppWebhookEntry {
         phone_number_id: string
       }
       contacts?: Array<{
-        profile: { name: string }
-        wa_id: string
+        profile: { name: string; username?: string }
+        // Sin número si el cliente usa nombre de usuario (118): queda user_id.
+        wa_id?: string
+        user_id?: string
       }>
       messages?: WhatsAppMessage[]
       statuses?: Array<{
@@ -610,7 +612,7 @@ async function handleReaction(
 
 async function processMessage(
   message: WhatsAppMessage,
-  contact: { profile: { name: string }; wa_id: string },
+  contact: { profile: { name: string; username?: string }; wa_id?: string; user_id?: string },
   // Tenancy. Resolved from the matched whatsapp_config row; every
   // contact / conversation / message row created downstream is
   // stamped with this so any member of the account can see it.
@@ -635,8 +637,11 @@ async function processMessage(
     return
   }
 
-  const senderPhone = normalizePhone(message.from)
-  const contactName = contact.profile.name
+  // Con nombre de usuario de WhatsApp el número puede no llegar; entonces el
+  // cliente se reconoce por su id de usuario (BSUID, migración 118).
+  const senderPhone = normalizePhone(message.from || contact?.wa_id || '')
+  const usuarioWa = message.from_user_id || contact?.user_id || null
+  const contactName = contact?.profile?.name || contact?.profile?.username || ''
 
   // Find or create contact
   const contactOutcome = await findOrCreateContact(
@@ -644,7 +649,9 @@ async function processMessage(
     configOwnerUserId,
     senderPhone,
     contactName,
-    attributionFromMessage(message)
+    attributionFromMessage(message),
+    false,
+    usuarioWa,
   )
   if (!contactOutcome) return
   const contactRecord = contactOutcome.contact
@@ -950,6 +957,10 @@ async function findOrCreateContact(
   name: string,
   attribution: InboundAttribution,
   exactPhone = false,
+  // Id de usuario de WhatsApp (BSUID, migración 118). Llega siempre que Meta
+  // lo manda; es lo único que llega si el cliente usa nombre de usuario y
+  // no comparte su número.
+  usuarioWa: string | null = null,
 ): Promise<ContactOutcome | null> {
   // Find an existing contact for this account by phone. The shared
   // helper pre-filters in SQL by the last-8-digit suffix (so we don't
@@ -957,7 +968,7 @@ async function findOrCreateContact(
   // strict `phonesMatch` in JS on the small candidate set. The same
   // helper backs the manual contact form and CSV import, so all three
   // paths agree on what "same number" means (issue #212).
-  const lookup = async () => {
+  const porTelefono = async () => {
     if (!exactPhone) return findExistingContact(supabaseAdmin(), accountId, phone)
     // Coincidencia exacta con el índice 022, incluso con espacios o guiones.
     const { data, error } = await supabaseAdmin().from('contacts').select('*')
@@ -965,9 +976,35 @@ async function findOrCreateContact(
     if (error) throw error
     return data
   }
+  const porUsuario = async () => {
+    if (!usuarioWa) return null
+    const { data, error } = await supabaseAdmin().from('contacts').select('*')
+      .eq('account_id', accountId).eq('whatsapp_user_id', usuarioWa).maybeSingle()
+    if (error) throw error
+    if (data || phone || !name) return data
+    // Antes de la 118 estos clientes quedaban con teléfono vacío y sin id:
+    // se recupera esa ficha (mismo nombre de perfil) en vez de crear otra.
+    const { data: viejo } = await supabaseAdmin().from('contacts').select('*')
+      .eq('account_id', accountId).eq('phone', '').is('whatsapp_user_id', null)
+      .eq('whatsapp_profile_name', name)
+      .order('created_at', { ascending: false }).limit(1).maybeSingle()
+    return viejo ?? null
+  }
+  const lookup = async () => (phone ? await porTelefono() : null) ?? (await porUsuario())
   const existingContact = await lookup()
 
   if (existingContact) {
+    // Guarda el id de usuario (y el número si recién llega) para poder
+    // responderle. Si choca con otra ficha, se deja como estaba.
+    const cambios: Record<string, string> = {}
+    if (usuarioWa && !existingContact.whatsapp_user_id) cambios.whatsapp_user_id = usuarioWa
+    if (phone && !existingContact.phone) cambios.phone = phone
+    if (Object.keys(cambios).length) {
+      const { error: errCambio } = await supabaseAdmin()
+        .from('contacts').update(cambios).eq('id', existingContact.id)
+      if (errCambio) console.warn('[webhook] no se guardó el id de WhatsApp del contacto:', errCambio.message)
+      else Object.assign(existingContact, cambios)
+    }
     // Update name if it changed
     if (name && name !== existingContact.name) {
       await supabaseAdmin()
@@ -991,8 +1028,9 @@ async function findOrCreateContact(
       account_id: accountId,
       user_id: configOwnerUserId,
       phone,
-      name: name || phone,
+      name: name || phone || 'Cliente de WhatsApp',
       whatsapp_profile_name: name || null,
+      ...(usuarioWa ? { whatsapp_user_id: usuarioWa } : {}),
       lead_source: attribution.lead_source,
       ad_id: attribution.ad_id ?? null,
       campaign_name: attribution.campaign_name ?? null,

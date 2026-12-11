@@ -33,11 +33,9 @@ import { getLineById, getPrimaryLine, LineUnavailableError } from '@/lib/whatsap
 import { supabaseAdmin } from '@/lib/flows/admin-client';
 import { notifyClient } from '@/lib/push/send';
 import {
-  sanitizePhoneForMeta,
-  isValidE164,
-  phoneVariants,
   isRecipientNotAllowedError,
 } from '@/lib/whatsapp/phone-utils';
+import { destinoDeContacto } from '@/lib/whatsapp/destino';
 import type { MessageTemplate } from '@/types';
 import { isMessageTemplate } from '@/lib/whatsapp/template-row-guard';
 import { canalDe, insertarMensaje } from '@/lib/channels';
@@ -344,22 +342,19 @@ export async function sendMessageToConversation(
     return { messageId: guardado.id, whatsappMessageId: mid };
   }
 
-  if (!contact?.phone) {
+  // Número o, si el cliente usa nombre de usuario de WhatsApp y no dejó
+  // número, su id de usuario (migración 118).
+  const destino = destinoDeContacto(contact);
+  if (!destino.ok) {
     throw new SendMessageError(
       'bad_request',
-      'Contact phone number not found',
+      destino.motivo === 'sin_destino'
+        ? 'Contact phone number not found'
+        : 'Invalid phone number format',
       400
     );
   }
-
-  const sanitizedPhone = sanitizePhoneForMeta(contact.phone);
-  if (!isValidE164(sanitizedPhone)) {
-    throw new SendMessageError(
-      'bad_request',
-      'Invalid phone number format',
-      400
-    );
-  }
+  const sanitizedPhone = destino.destino;
 
   // El cliente escribió por la Golden App (050): se le contesta ahí, no
   // por WhatsApp. Es lo que pasa con los clientes de cobranzas, que
@@ -552,7 +547,7 @@ export async function sendMessageToConversation(
   let waMessageId = '';
   let workingPhone = sanitizedPhone;
   try {
-    const variants = phoneVariants(sanitizedPhone);
+    const variants = destino.variantes;
     let lastError: unknown = null;
 
     for (const variant of variants) {
