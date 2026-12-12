@@ -6,6 +6,8 @@
 //   - 💼 Golden Caja: quien ve alguna caja (los encargados, sólo la suya).
 //   - 🏠 Golden App: los dueños de caja (Bryce y Eric), el Asistente Golden.
 //   - ⚖️ Golden Legal: los dueños de caja y el equipo legal, sólo consulta.
+//   - Un asistente por área (areas.ts): cada número de whatsapp_team_phones ve
+//     SÓLO el de su área. Los dueños los ven todos.
 //
 // Si lo es, el mensaje se queda aquí: no se crea contacto ni conversación,
 // no corre la IA de clientes ni las automatizaciones y no se avisa a los
@@ -78,49 +80,65 @@ interface Persona {
   accountId: string;
   modos: Modo[];
   esDueno: boolean;
+  /** Su número está en whatsapp_team_phones. */
+  enLista: boolean;
   vista: VistaDelDia | null;
 }
 
 /** Qué asistentes tiene la persona, en el orden de los botones. */
-async function quienEs(db: SupabaseClient, accountId: string, miembro: { user_id: string; name: string }): Promise<Persona> {
+async function quienEs(
+  db: SupabaseClient,
+  accountId: string,
+  miembro: { user_id: string; name: string },
+  telefono: string,
+): Promise<Persona> {
   let vista: VistaDelDia | null = null;
   try {
     vista = await comoLaPersona<VistaDelDia>({ db, userId: miembro.user_id }, "overview");
   } catch {
     // Sin acceso a cajas: puede tener otro asistente.
   }
-  const esDueno = !!vista?.isOwner;
-  const [{ data: legalEncendido }, { data: equipoLegal }] = await Promise.all([
+  // Todo con la clave de servicio: flujo_rol es interna y la sesión de la persona no puede llamarla.
+  const deLaPersona = (tabla: string, columna: string) =>
+    db.from(tabla).select(columna).eq("account_id", accountId).eq("user_id", miembro.user_id).maybeSingle();
+  const [{ data: legalEncendido }, equipoLegal, equipoTecnica, perfil, lista] = await Promise.all([
     db.from("legal_enabled_accounts").select("account_id").eq("account_id", accountId).maybeSingle(),
-    db.from("legal_members").select("user_id").eq("account_id", accountId).eq("user_id", miembro.user_id).maybeSingle(),
+    deLaPersona("legal_members", "user_id"),
+    deLaPersona("tecnica_members", "user_id"),
+    deLaPersona("profiles", "area"),
+    db
+      .from("whatsapp_team_phones")
+      .select("phone")
+      .eq("account_id", accountId)
+      .eq("phone", telefono.replace(/\D/g, "").slice(-9))
+      .maybeSingle(),
   ]);
-  // Su área en el ERP (flujo_rol, con su sesión): decide el asistente de área.
-  let rol: string | null = null;
-  try {
-    const { data } = await (await clienteDeLaPersona(miembro.user_id)).rpc("flujo_rol");
-    rol = typeof data === "string" ? data : null;
-  } catch {
-    // Sin sesión o sin la función: sólo los asistentes de siempre.
-  }
-  const area = areaDelRol(esDueno ? "gerencia" : rol);
+  for (const r of [perfil, lista]) if (r.error) console.error("[equipo] no se pudo leer el área:", r.error.message);
+
+  // Un número de la lista del equipo es de su área y nada más, aunque su cuenta tenga más permisos.
+  const enLista = !!lista.data;
+  const esDueno = !enLista && !!vista?.isOwner;
+  const areaPerfil = (perfil.data as { area?: string | null } | null)?.area ?? null;
+  const area = esDueno ? "gerencia" : (areaDelRol(areaPerfil) ?? (areaPerfil !== "legal" && equipoTecnica.data ? "tecnica" : null));
+  const esLegal = areaPerfil === "legal" || (!area && !!equipoLegal.data);
   const modos: Modo[] = [];
-  const legal = !!legalEncendido && (esDueno || area === "gerencia" || !!equipoLegal);
   if (area === "gerencia") {
     // Dueños y Gerencia (Bryce, 2026-12-10): Gerencia para el resumen general y
     // cada área por separado para el detalle; Golden App trae lo de ventas.
     modos.push("gerencia");
     if (esDueno) modos.push("app");
     modos.push("administracion", "cobranzas");
-    if (legal) modos.push("legal");
+    if (legalEncendido) modos.push("legal");
     modos.push("marketing", "tecnica");
     if (vista?.boxes.length) modos.push("caja");
   } else {
-    if (area) modos.push(area);
-    if (vista?.boxes.length) modos.push("caja");
     // Ventas todavía no tiene asistentes por WhatsApp (Bryce, 2026-12-10).
-    if (legal) modos.push("legal");
+    if (area) modos.push(area);
+    else if (esLegal && legalEncendido) modos.push("legal");
+    // La caja: a los encargados de siempre y a Administración, que lleva la caja chica.
+    if (vista?.boxes.length && (!enLista || area === "administracion")) modos.push("caja");
   }
-  return { userId: miembro.user_id, nombre: miembro.name, accountId, modos, esDueno, vista };
+  return { userId: miembro.user_id, nombre: miembro.name, accountId, modos, esDueno, enLista, vista };
 }
 
 /**
@@ -141,9 +159,20 @@ export async function atenderEquipo(e: {
   // Sin la migración 075, o si falla la consulta, todo sigue como siempre.
   if (error || !miembros?.length) return false;
 
-  const persona = await quienEs(db, e.accountId, miembros[0] as { user_id: string; name: string });
-  // Sin ningún asistente: se le atiende como hoy.
-  if (!persona.modos.length) return false;
+  const persona = await quienEs(db, e.accountId, miembros[0] as { user_id: string; name: string }, e.mensaje.from);
+  if (!persona.modos.length) {
+    // Sin ningún asistente: se le atiende como hoy.
+    if (!persona.enLista) return false;
+    // Es del equipo pero algo está mal configurado: se avisa, no pasa por cliente.
+    console.error("[equipo] número del equipo sin área:", persona.userId);
+    await sendTextMessage({
+      phoneNumberId: e.phoneNumberId,
+      accessToken: e.accessToken,
+      to: e.mensaje.from,
+      text: `Hola, ${persona.nombre}. Tu número es del equipo, pero tu cuenta no tiene un área asignada y por eso no puedo abrir tu asistente. Avísale a Bryce.`,
+    });
+    return true;
+  }
 
   const { data: fila } = await db
     .from("whatsapp_team_sessions")

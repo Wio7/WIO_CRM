@@ -9,6 +9,8 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 
+import { LLAMADAS_LEGAL, ejecutorDe, herramientasDe } from "./areas";
+
 export interface ContextoLegal {
   db: SupabaseClient;
   nombre: string;
@@ -76,7 +78,8 @@ export function instruccionesLegal(ctx: ContextoLegal): string {
   );
   return [
     `Eres Golden Legal, el asistente del área legal de Golden Habitat por WhatsApp. Hablas con ${ctx.nombre}. Ahora en Lima es ${ahora}.`,
-    "Consultas separaciones de lotes (pendientes, aprobadas), expedientes con sus documentos, contratos y cronogramas.",
+    "Consultas lo mismo que la app de Golden Legal: separaciones y su expediente, fichas de clientes, contratos, cronogramas, cartas notariales, liberaciones, archivo de cargos, fichas pedidas a Técnica, postventa, atrasos de Cobranzas y lo enviado entre áreas.",
+    "Sólo atiendes temas de Legal. Si piden algo de otra área, di que eso lo ve esa área.",
     "Reglas:",
     "- Usa SIEMPRE las herramientas. Nunca inventes clientes, lotes, montos ni estados.",
     "- Por WhatsApp sólo se consulta: si piden aprobar, denegar, observar o generar un contrato, di que eso se hace en la app de Golden Legal.",
@@ -85,7 +88,7 @@ export function instruccionesLegal(ctx: ContextoLegal): string {
   ].join("\n");
 }
 
-export const HERRAMIENTAS_LEGAL = [
+const PROPIAS = [
   {
     type: "function",
     function: {
@@ -121,6 +124,8 @@ export const HERRAMIENTAS_LEGAL = [
     },
   },
 ] as const;
+
+export const HERRAMIENTAS_LEGAL = [...PROPIAS, ...herramientasDe(LLAMADAS_LEGAL)];
 
 const sinTildes = (s: string | null | undefined) =>
   (s ?? "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
@@ -163,8 +168,10 @@ const contrato = (k: Contrato) => ({
 export function ejecutorLegal(ctx: ContextoLegal) {
   let foto: FotoLegal | null = null;
   const leer = async () => (foto ??= await fotoLegal(ctx.db));
+  const deLaPagina = ejecutorDe(LLAMADAS_LEGAL, ctx, "legal");
 
   return async (nombre: string, argumentos: string): Promise<unknown> => {
+    if (LLAMADAS_LEGAL.includes(nombre)) return deLaPagina(nombre, argumentos);
     let args: Record<string, unknown> = {};
     try {
       args = argumentos ? JSON.parse(argumentos) : {};

@@ -210,7 +210,11 @@ describe("el equipo en el número de WhatsApp", () => {
     conversar.mockResolvedValueOnce("No hay pendientes de Ana.");
     await escribe({ text: { body: "¿cómo va la separación de Ana?" } });
     const herramientas = conversar.mock.calls[0][0].herramientas.map((h: { function: { name: string } }) => h.function.name);
-    expect(herramientas).toEqual(["panorama_legal", "buscar_cliente_legal", "contratos"]);
+    expect(herramientas).toEqual(expect.arrayContaining(["panorama_legal", "buscar_cliente_legal", "contratos", "cronogramas"]));
+    // Nada de lo propio de otras áreas.
+    for (const ajena of ["caja_del_mes", "planilla", "resumen_marketing", "resumen_gerencia", "pedidos_tecnica"]) {
+      expect(herramientas).not.toContain(ajena);
+    }
     expect(textos().at(-1)).toBe("⚖️ Legal\nNo hay pendientes de Ana.");
   });
 
@@ -318,6 +322,19 @@ describe("el equipo en el número de WhatsApp", () => {
 
 describe("asistentes por área", () => {
   const STHE = "00000000-0000-0000-0000-000000000002";
+  /** El número está en la lista del equipo y su cuenta es de esa área. */
+  const esDeArea = (area: string | null) => {
+    tablas.whatsapp_team_phones = [{ account_id: GOLDEN, phone: "911222333", user_id: STHE, nombre: "Sthefany" }];
+    tablas.profiles = [{ user_id: STHE, account_id: GOLDEN, area }];
+  };
+  const conCajas = (isOwner: boolean) =>
+    rpc.mockImplementation(async (nombre: string, args: { p_call?: string }) =>
+      nombre === "whatsapp_team_member"
+        ? { data: [{ user_id: STHE, name: "Sthefany" }], error: null }
+        : args.p_call === "overview"
+          ? { data: { ...vista, isOwner }, error: null }
+          : { data: null, error: null },
+    );
   beforeEach(() => {
     rpc.mockImplementation(async (nombre: string, args: { p_phone?: string; p_call?: string }) => {
       if (nombre === "whatsapp_team_member") {
@@ -325,9 +342,13 @@ describe("asistentes por área", () => {
       }
       return { data: null, error: { message: "sin cajas" } };
     });
+    // Como en la base real: flujo_rol es interna y la sesión de la persona no puede llamarla.
     rpcPersona.mockImplementation(async (nombre: string) =>
-      nombre === "flujo_rol" ? { data: "cobranzas", error: null } : { data: [{ cliente: "ROSA" }], error: null },
+      nombre === "flujo_rol"
+        ? { data: null, error: { message: "permission denied for function flujo_rol" } }
+        : { data: nombre === "legal_snapshot" ? fotoLegal : [{ cliente: "ROSA" }], error: null },
     );
+    esDeArea("cobranzas");
   });
   const deSthe = (mensaje: Record<string, unknown>) =>
     atenderEquipo({ mensaje: { id: `wamid.${++n}`, from: "51911222333", type: "text", ...mensaje }, accountId: GOLDEN, phoneNumberId: "pn", accessToken: "tok" });
@@ -347,5 +368,50 @@ describe("asistentes por área", () => {
   it("no puede pedir el asistente de otra área", async () => {
     await deSthe({ text: { body: "/gerencia" } });
     expect(textos().at(-1)).toContain("No tienes acceso a Golden Gerencia");
+  });
+
+  it.each([
+    ["administracion", "Golden Administración"],
+    ["cobranzas", "Golden Cobranzas"],
+    ["marketing", "Golden Marketing"],
+    ["tecnica", "Golden Técnica"],
+    ["legal", "Golden Legal"],
+  ])("%s entra directo a su asistente", async (area, nombre) => {
+    esDeArea(area);
+    expect(await deSthe({ text: { body: "hola" } })).toBe(true);
+    expect(sendInteractiveButtons).not.toHaveBeenCalled();
+    expect(textos()[0]).toContain(nombre);
+  });
+
+  it("Técnica también entra si sólo figura como miembro del área", async () => {
+    esDeArea(null);
+    tablas.tecnica_members = [{ account_id: GOLDEN, user_id: STHE, role: "jefe" }];
+    await deSthe({ text: { body: "hola" } });
+    expect(textos()[0]).toContain("Golden Técnica");
+  });
+
+  it("Legal sólo ve Legal, aunque su cuenta figure como dueña de caja", async () => {
+    esDeArea("legal");
+    conCajas(true);
+    await deSthe({ text: { body: "hola" } });
+    expect(sendInteractiveButtons).not.toHaveBeenCalled();
+    expect(textos()[0]).toContain("Golden Legal");
+    for (const otra of ["/gerencia", "/tecnica", "/marketing", "/administracion", "/cobranzas", "/app", "/caja"]) {
+      await deSthe({ text: { body: otra } });
+      expect(textos().at(-1)).toContain("No tienes acceso");
+    }
+  });
+
+  it("Administración suma sólo las cajas que ya maneja", async () => {
+    esDeArea("administracion");
+    conCajas(false);
+    await deSthe({ text: { body: "hola" } });
+    expect(botones()).toEqual(["modo:administracion", "modo:caja"]);
+  });
+
+  it("un número del equipo sin área avisa en vez de pasar por cliente", async () => {
+    esDeArea(null);
+    expect(await deSthe({ text: { body: "hola" } })).toBe(true);
+    expect(textos()[0]).toContain("no tiene un área");
   });
 });
