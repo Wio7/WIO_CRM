@@ -29,12 +29,25 @@ import { conversar, responder, ErrorAsistente } from "@/lib/assistant/run";
 import { transcribirAudioDeWhatsApp } from "@/lib/ai/transcribir";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { normalizePhone } from "@/lib/whatsapp/phone-utils";
-import { sendInteractiveButtons, sendInteractiveList, sendTextMessage } from "@/lib/whatsapp/meta-api";
+import { downloadMedia, getMediaUrl, sendInteractiveButtons, sendInteractiveList, sendTextMessage } from "@/lib/whatsapp/meta-api";
 
 import { comoLaPersona, ejecutorCaja, herramientasCaja, instruccionesCaja, type ContextoCaja } from "./caja";
 import { AREAS, areaDelRol, ejecutorArea, herramientasArea, instruccionesArea, saludoArea, type Area } from "./areas";
 import { HERRAMIENTAS_LEGAL, ejecutorLegal, fotoLegal, instruccionesLegal, saludoLegal } from "./legal";
 import { clienteDeLaPersona } from "./sesion";
+import {
+  HERRAMIENTAS_COBRO,
+  INSTRUCCIONES_COBRO,
+  TIPOS_VOUCHER,
+  ejecutorCobro,
+  leerVoucher,
+  lineaDeCobro,
+  mensajeDelVoucher,
+  registrarCobro,
+  rutaVoucher,
+  textoDelCobro,
+  type BorradorCobro,
+} from "./cobros";
 import {
   MODOS,
   aWhatsApp,
@@ -62,6 +75,9 @@ export interface MensajeEntrante {
   type: string;
   text?: { body: string };
   audio?: { id: string };
+  /** Fotos y PDF: en 💰 Cobranzas son vouchers de pago (cobros.ts). */
+  image?: { id: string; mime_type?: string; caption?: string };
+  document?: { id: string; mime_type?: string; caption?: string; filename?: string };
   interactive?: { button_reply?: { id: string; title: string }; list_reply?: { id: string; title: string } };
   /** El botón de una plantilla (el "Ver detalle" del resumen nocturno). */
   button?: { text: string; payload?: string };
@@ -234,6 +250,9 @@ class Turno {
     const boton = this.e.mensaje.interactive?.button_reply?.id ?? this.e.mensaje.interactive?.list_reply?.id;
     if (boton) return this.tocoBoton(boton);
 
+    const archivo = this.e.mensaje.image ?? this.e.mensaje.document;
+    if (archivo) return this.recibirArchivo(archivo);
+
     let texto = this.e.mensaje.text?.body?.trim() ?? "";
     if (this.e.mensaje.type === "audio" && this.e.mensaje.audio?.id) {
       texto = (await transcribirAudioDeWhatsApp(this.e.mensaje.audio.id, this.e.accessToken)).trim();
@@ -243,7 +262,11 @@ class Turno {
       }
     }
     if (!texto) {
-      await this.enviar("Por ahora entiendo texto y notas de voz.");
+      await this.enviar(
+        this.persona.modos.includes("cobranzas")
+          ? "Entiendo texto, notas de voz y fotos de vouchers (en 💰 Cobranzas)."
+          : "Por ahora entiendo texto y notas de voz.",
+      );
       return;
     }
 
@@ -417,6 +440,7 @@ class Turno {
   private async preguntar(modo: Modo, pregunta: string) {
     let respuesta: string;
     let propuesta: ReturnType<ReturnType<typeof ejecutorCaja>["propuesta"]> = null;
+    let cobro: { id: string; borrador: BorradorCobro } | null = null;
     try {
       if (modo === "app") {
         respuesta = await this.preguntarApp(pregunta);
@@ -437,15 +461,22 @@ class Turno {
         } else if (esArea(modo)) {
           const db = await clienteDeLaPersona(this.persona.userId);
           const ctx = { db, nombre: this.persona.nombre };
+          const delArea = ejecutorArea(modo, ctx);
+          // Cobranzas además registra pagos con voucher (cobros.ts).
+          const pagos =
+            modo === "cobranzas"
+              ? ejecutorCobro({ db, admin: this.db, accountId: this.persona.accountId, userId: this.persona.userId })
+              : null;
           respuesta = await conversar({
             db,
             accountId: this.persona.accountId,
-            sistema: instruccionesArea(modo, ctx),
-            herramientas: herramientasArea(modo),
-            ejecutar: ejecutorArea(modo, ctx),
+            sistema: pagos ? `${instruccionesArea(modo, ctx)}\n${INSTRUCCIONES_COBRO}` : instruccionesArea(modo, ctx),
+            herramientas: pagos ? [...herramientasArea(modo), ...HERRAMIENTAS_COBRO] : herramientasArea(modo),
+            ejecutar: (n, a) => (pagos?.maneja(n) ? pagos.ejecutar(n, a) : delArea(n, a)),
             historial,
             pregunta,
           });
+          cobro = pagos?.propuesta() ?? null;
         } else {
           const db = await clienteDeLaPersona(this.persona.userId);
           const ctx = { db, nombre: this.persona.nombre };
@@ -485,6 +516,61 @@ class Turno {
         ],
       });
     }
+    if (cobro) {
+      await sendInteractiveButtons({
+        phoneNumberId: this.e.phoneNumberId,
+        accessToken: this.e.accessToken,
+        to: this.e.mensaje.from,
+        bodyText: recortar(textoDelCobro(cobro.borrador), 1024),
+        footerText: "El borrador vence en 10 minutos",
+        buttons: [
+          { id: `cobro:si:${cobro.id}`, title: "✅ Sí, guardar" },
+          { id: `cobro:corregir:${cobro.id}`, title: "✏️ Corregir" },
+          { id: `cobro:cancelar:${cobro.id}`, title: "❌ Cancelar" },
+        ],
+      });
+    }
+  }
+
+  /**
+   * Una foto o un PDF. En 💰 Cobranzas es el voucher de un pago: se guarda en
+   * client-docs con la sesión de la persona, la IA lo lee y el asistente arma
+   * el borrador. Fuera de Cobranzas no se usa (se avisa).
+   */
+  private async recibirArchivo(archivo: { id: string; mime_type?: string; caption?: string }) {
+    if (!this.persona.modos.includes("cobranzas")) {
+      await this.enviar("Por ahora entiendo texto y notas de voz. Las fotos de vouchers se registran en 💰 Cobranzas.");
+      return;
+    }
+    const marca = MODOS.cobranzas.marca;
+    const mime = (archivo.mime_type ?? "").split(";")[0].trim().toLowerCase();
+    if (!TIPOS_VOUCHER.includes(mime)) {
+      await this.enviar(`${marca}\nMándame el voucher como foto o PDF.`);
+      return;
+    }
+    if (this.sesion.mode !== "cobranzas" || !this.sesion.session_started_at) {
+      await this.guardarSesion({ mode: "cobranzas", session_started_at: this.sesion.session_started_at ?? new Date().toISOString() });
+    }
+    let ruta: string;
+    let contenido: Buffer;
+    const db = await clienteDeLaPersona(this.persona.userId);
+    try {
+      const { url } = await getMediaUrl({ mediaId: archivo.id, accessToken: this.e.accessToken });
+      contenido = (await downloadMedia({ downloadUrl: url, accessToken: this.e.accessToken })).buffer;
+      if (contenido.length > 16 * 1024 * 1024) {
+        await this.enviar(`${marca}\nEl archivo pesa más de 16 MB. Mándalo más liviano.`);
+        return;
+      }
+      ruta = rutaVoucher(this.persona.accountId, mime);
+      const { error } = await db.storage.from("client-docs").upload(ruta, contenido, { contentType: mime, upsert: false });
+      if (error) throw new Error(error.message);
+    } catch (err) {
+      console.error("[equipo] voucher:", err);
+      await this.enviar(`${marca}\nNo pude guardar el voucher. Mándalo de nuevo en un momento.`);
+      return;
+    }
+    const lectura = await leerVoucher({ db: this.db, accountId: this.persona.accountId, archivo: contenido, mime });
+    await this.preguntar("cobranzas", mensajeDelVoucher(ruta, lectura, archivo.caption?.trim() ?? ""));
   }
 
   /**
@@ -557,6 +643,8 @@ class Turno {
     }
     const m = id.match(/^caja:(si|corregir|cancelar):([0-9a-f-]{36})$/);
     if (m) return this.decidirBorrador(m[1] as "si" | "corregir" | "cancelar", m[2]);
+    const c = id.match(/^cobro:(si|corregir|cancelar):([0-9a-f-]{36})$/);
+    if (c && this.persona.modos.includes("cobranzas")) return this.decidirCobro(c[1] as "si" | "corregir" | "cancelar", c[2]);
     return this.abrir();
   }
 
@@ -570,7 +658,7 @@ class Turno {
       .eq("user_id", this.persona.userId)
       .eq("account_id", this.persona.accountId)
       .maybeSingle();
-    if (!d) {
+    if (!d || (d.command as { tipo?: string } | null)?.tipo === "cobro") {
       await this.enviar(`${marca}\nNo encontré ese borrador.`);
       return;
     }
@@ -622,6 +710,68 @@ class Turno {
       await cerrar("failed");
       await this.recordar("caja", "assistant", `(No se guardó ${linea}: ${motivo})`);
       await this.enviar(`${marca}\nNo se guardó: ${motivo}`);
+    }
+  }
+
+  /** Igual que el de Caja: sólo el botón "Sí, guardar" registra el pago de la cuota. */
+  private async decidirCobro(accion: "si" | "corregir" | "cancelar", borradorId: string) {
+    const marca = MODOS.cobranzas.marca;
+    const { data: d } = await this.db
+      .from("whatsapp_team_drafts")
+      .select("id, command, summary, status, expires_at")
+      .eq("id", borradorId)
+      .eq("user_id", this.persona.userId)
+      .eq("account_id", this.persona.accountId)
+      .maybeSingle();
+    const command = (d?.command ?? null) as Record<string, unknown> | null;
+    if (!d || command?.tipo !== "cobro") {
+      await this.enviar(`${marca}\nNo encontré ese borrador.`);
+      return;
+    }
+    if (this.sesion.mode !== "cobranzas") await this.guardarSesion({ mode: "cobranzas" });
+    const linea = lineaDeCobro(JSON.parse(d.summary as string) as BorradorCobro);
+    if (d.status === "saved") {
+      await this.enviar(`${marca}\nEse pago ya quedó registrado: ${linea}`);
+      return;
+    }
+    if (d.status !== "pending") {
+      await this.enviar(`${marca}\nEse borrador ya no está activo. Mándame el voucher de nuevo si quieres registrarlo.`);
+      return;
+    }
+    const cerrar = (status: "saved" | "cancelled" | "failed", resultId?: string) =>
+      this.db
+        .from("whatsapp_team_drafts")
+        .update({ status, result_id: resultId ?? null, decided_at: new Date().toISOString() })
+        .eq("id", d.id)
+        .eq("status", "pending");
+
+    if (accion === "cancelar") {
+      await cerrar("cancelled");
+      await this.recordar("cobranzas", "assistant", `(Canceló el pago: ${linea}. No se registró.)`);
+      await this.enviar(`${marca}\nCancelado. No registré nada.`);
+      return;
+    }
+    if (accion === "corregir") {
+      await cerrar("cancelled");
+      await this.recordar("cobranzas", "assistant", `(Quiere corregir el pago: ${linea}. Pregúntale qué cambia y vuelve a proponerlo con el mismo voucher.)`);
+      await this.enviar(`${marca}\n¿Qué cambio? Dímelo y lo armo de nuevo con el mismo voucher.`);
+      return;
+    }
+    if (new Date(d.expires_at as string).getTime() < Date.now()) {
+      await cerrar("cancelled");
+      await this.enviar(`${marca}\nEse borrador venció (duran 10 minutos). Dime "arma de nuevo el pago" y lo vuelvo a proponer.`);
+      return;
+    }
+    try {
+      const pago = await registrarCobro(await clienteDeLaPersona(this.persona.userId), command);
+      await cerrar("saved", pago || undefined);
+      await this.recordar("cobranzas", "assistant", `(Registrado: ${linea})`);
+      await this.enviar(`${marca}\nListo, registrado: ${linea}. Ya se ve en la ficha del cliente con su voucher.`);
+    } catch (err) {
+      const motivo = err instanceof Error ? err.message : "Error desconocido";
+      await cerrar("failed");
+      await this.recordar("cobranzas", "assistant", `(No se registró ${linea}: ${motivo})`);
+      await this.enviar(`${marca}\nNo se registró: ${motivo}`);
     }
   }
 
