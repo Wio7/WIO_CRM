@@ -37,7 +37,7 @@ interface MensajeOpenAi {
   tool_call_id?: string;
 }
 
-async function credenciales(db: SupabaseClient, accountId: string) {
+export async function credenciales(db: SupabaseClient, accountId: string) {
   const env = process.env.OPENAI_API_KEY?.trim();
   const modeloEnv = process.env.ASSISTANT_MODEL?.trim();
   const delServidor = env ? { apiKey: env, model: modeloEnv || AI_PROVIDER_DEFAULT_MODEL.openai } : null;
