@@ -29,6 +29,8 @@ const APPS_PROPIAS = [
   'https://golden-legal.vercel.app',
   // App de Susan (asesora inmobiliaria), se queda en su dominio de Vercel (2026-12-05).
   'https://app-susan.vercel.app',
+  // Panel del equipo de Xdel Barbershop: pregunta /api/cuenta/estado (2026-12-13).
+  'https://barbershop-xdel.vercel.app',
 ];
 
 function allowedOrigins(): string[] {

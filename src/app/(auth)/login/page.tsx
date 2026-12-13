@@ -40,7 +40,8 @@ const AVISOS: Record<string, string> = {
   reset: "Abre el enlace en el mismo navegador donde pediste cambiar la contraseña, o pide uno nuevo.",
 };
 
-const CUENTA_DESACTIVADA = "Cuenta desactivada por falta de servicio.";
+const CUENTA_DESACTIVADA =
+  "Esta cuenta ha cerrado sesión por falta de suscripción o acuerdo con el dueño.";
 
 // La RLS esconde la cuenta inactiva a sus miembros; la ruta la lee en el servidor.
 async function cuentaDesactivada(): Promise<boolean> {
