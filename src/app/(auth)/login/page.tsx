@@ -40,6 +40,20 @@ const AVISOS: Record<string, string> = {
   reset: "Abre el enlace en el mismo navegador donde pediste cambiar la contraseña, o pide uno nuevo.",
 };
 
+const CUENTA_DESACTIVADA = "Cuenta desactivada por falta de servicio.";
+
+// La RLS esconde la cuenta inactiva a sus miembros; la ruta la lee en el servidor.
+async function cuentaDesactivada(): Promise<boolean> {
+  try {
+    const res = await fetch("/api/cuenta/estado", { cache: "no-store" });
+    if (!res.ok) return false;
+    const cuerpo = (await res.json()) as { activa?: boolean };
+    return cuerpo.activa === false;
+  } catch {
+    return false;
+  }
+}
+
 export default function LoginPage() {
   return (
     <Suspense fallback={null}>
@@ -59,12 +73,16 @@ function LoginPageInner() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [desactivada, setDesactivada] = useState(
+    searchParams.get("aviso") === "desactivada",
+  );
   const router = useRouter();
   const supabase = createClient();
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    setDesactivada(false);
     setLoading(true);
 
     const { data, error } = await supabase.auth.signInWithPassword({
@@ -88,6 +106,12 @@ function LoginPageInner() {
         .maybeSingle();
       if (adminError) {
         setError("No se pudo verificar la cuenta de acceso. Vuelve a intentarlo.");
+        setLoading(false);
+        return;
+      }
+      if (!admin && (await cuentaDesactivada())) {
+        await supabase.auth.signOut();
+        setDesactivada(true);
         setLoading(false);
         return;
       }
@@ -172,6 +196,15 @@ function LoginPageInner() {
             >
               {loading ? "Iniciando sesión..." : "Iniciar Sesión"}
             </Button>
+
+            {desactivada && (
+              <p
+                role="alert"
+                className="rounded-lg border border-red-500/20 bg-red-500/10 px-4 py-3 text-center text-sm text-red-400"
+              >
+                {CUENTA_DESACTIVADA}
+              </p>
+            )}
           </form>
 
           <p className="mt-6 text-center text-sm text-muted-foreground">
