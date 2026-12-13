@@ -394,6 +394,39 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return account?.status === 'inactive' && !isSuperAdmin;
   }, [account?.status, isSuperAdmin]);
 
+  // Cuenta desactivada desde /saas-owner: se cierra la sesión y se
+  // vuelve al login con el aviso. La RLS esconde la cuenta inactiva a sus
+  // miembros, por eso el estado se pregunta a /api/cuenta/estado. Revisa
+  // al entrar, cada 20 s y cada vez que la pestaña vuelve a verse.
+  useEffect(() => {
+    if (!user || isSuperAdmin) return;
+    let cerrando = false;
+    const revisar = async () => {
+      if (cerrando || document.visibilityState === "hidden") return;
+      try {
+        const res = await fetch("/api/cuenta/estado", { cache: "no-store" });
+        if (!res.ok) return;
+        const cuerpo = (await res.json()) as { activa?: boolean };
+        if (cuerpo.activa !== false || cerrando) return;
+        cerrando = true;
+        await createClient().auth.signOut();
+        window.location.href = "/login?aviso=desactivada";
+      } catch {
+        // Sin red: se vuelve a intentar en la próxima vuelta.
+      }
+    };
+    revisar();
+    const intervalo = window.setInterval(revisar, 20_000);
+    document.addEventListener("visibilitychange", revisar);
+    window.addEventListener("focus", revisar);
+    return () => {
+      cerrando = true;
+      window.clearInterval(intervalo);
+      document.removeEventListener("visibilitychange", revisar);
+      window.removeEventListener("focus", revisar);
+    };
+  }, [user, isSuperAdmin]);
+
   return (
     <AuthContext.Provider
       value={{
