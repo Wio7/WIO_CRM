@@ -849,7 +849,7 @@ export function instruccionesArea(area: Area, ctx: ContextoArea): string {
     ...(area === "administracion" || area === "gerencia"
       ? [
           // Celeste, 2026-12-14: así se clasifica hoy la caja chica.
-          "- Caja chica: el rubro 'otros' se llama *General* (almuerzos, guardianía, pagos a proveedores, útiles de oficina; el detalle va en el concepto). Legal = legalizaciones y cartas notariales. 'tramite' y 'proveedores' son de gastos viejos: ya no se usan. El motivo solo es obligatorio en gastos de más de S/ 500 y en devoluciones.",
+          "- Caja chica: el rubro 'otros' se llama *General* (almuerzos, guardianía, pagos a proveedores, útiles de oficina; el detalle va en el concepto). Legal = legalizaciones y cartas notariales. 'tramite' y 'proveedores' son de gastos viejos: ya no se usan. Si eligieron \"Otra área\", el concepto empieza con esa área (ej. \"Seguridad: compra de candado\"). Solo Obra lleva proyecto, casa o lugar; las demás áreas son gasto general. El motivo solo es obligatorio en gastos de más de S/ 500 y en devoluciones.",
         ]
       : []),
   ].join("\n");
