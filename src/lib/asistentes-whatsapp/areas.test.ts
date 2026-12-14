@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { LLAMADAS_LEGAL, areaDelRol, ejecutorArea, herramientasArea, herramientasDe, recortarDatos } from "./areas";
+import { LLAMADAS_LEGAL, areaDelRol, ejecutorArea, herramientasArea, herramientasDe, instruccionesArea, recortarDatos } from "./areas";
 
 describe("asistentes por área", () => {
   it("cada rol tiene su asistente", () => {
@@ -37,6 +37,24 @@ describe("asistentes por área", () => {
     for (const area of ["administracion", "cobranzas", "marketing", "tecnica"] as const) {
       for (const h of herramientasArea(area)) expect(gerencia).toContain(h.function.name);
     }
+  });
+
+  it("citas: hora de Lima, quién atiende, sin marcar y conteos", async () => {
+    const citas = [
+      { user_id: "u1", contact_id: "k1", starts_at: "2020-01-02T15:30:00Z", minutes: 30, kind: "visita", status: "agendada", created_by: "equipo", notes: null, contacts: { name: "Juan Pérez" } },
+      { user_id: "u1", contact_id: "k2", starts_at: "2020-01-02T20:00:00Z", minutes: 30, kind: "llamada", status: "cumplida", created_by: "cliente", notes: "ok", contacts: null },
+    ];
+    const cadena = { select: () => cadena, gte: () => cadena, lt: () => cadena, order: () => cadena, limit: async () => ({ data: citas, error: null }), in: async () => ({ data: [{ user_id: "u1", full_name: "Araceli", email: null, area: "ventas" }], error: null }) };
+    const db = { rpc: vi.fn(), from: vi.fn(() => cadena) };
+    const r = (await ejecutorArea("administracion", { db: db as never, nombre: "Celeste" })("citas", JSON.stringify({ desde: "2020-01-02", hasta: "2020-01-02" }))) as {
+      total: number; sin_marcar: number; cumplidas: number; items: { hora: string; atiende: string; cliente: string; estado: string }[];
+    };
+    expect(r).toMatchObject({ total: 2, sin_marcar: 1, cumplidas: 1 });
+    expect(r.items[0]).toMatchObject({ hora: "10:30", atiende: "Araceli", cliente: "Juan Pérez", estado: "pasó sin marcar" });
+    expect(r.items[1].cliente).toContain("sin permiso");
+    expect(herramientasArea("administracion").map((h) => h.function.name)).toContain("citas");
+    expect(herramientasArea("gerencia").map((h) => h.function.name)).toContain("citas");
+    expect(instruccionesArea("administracion", { db: db as never, nombre: "Celeste" })).toContain("*General*");
   });
 
   it("las ventas recientes van con las dos fechas que pide la base", async () => {
