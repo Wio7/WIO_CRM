@@ -11,6 +11,7 @@ import { notifyConversation } from '@/lib/push/send'
 import { diasLibres, equipoQuePuedeAgendar } from '@/lib/agenda/slots'
 import { agendaEnTexto, esTipoDeCita, reservarCita } from '@/lib/agenda/reservar'
 import { cuentaConEtapas, moverEtapa } from '@/lib/etapas/mover'
+import { iaMueveEtapas } from './habilidades'
 import { catalogoDeGolden, catalogoEnTexto, esCuentaDeGolden, sinCatalogoPegado } from '@/lib/golden/catalogo'
 
 /** Respuestas por chat cuando la cuenta pide que la IA nunca se calle. */
@@ -130,7 +131,8 @@ export async function dispatchInboundToAiReply(
     // casas, los lotes y los departamentos.
     const catalogo = esCuentaDeGolden(accountId) ? await catalogoDeGolden() : null
     const instrucciones = catalogo ? sinCatalogoPegado(config.systemPrompt) : config.systemPrompt
-    const etapas = await cuentaConEtapas(db, accountId)
+    // Con "mover etapas" apagado (125) el prompt no le habla de etapas.
+    const etapas = (await cuentaConEtapas(db, accountId)) && (await iaMueveEtapas(db, accountId))
 
     const systemPrompt = buildSystemPrompt({
       userPrompt: [instrucciones, ficha].filter(Boolean).join('\n\n'),
