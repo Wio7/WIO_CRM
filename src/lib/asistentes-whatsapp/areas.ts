@@ -236,9 +236,75 @@ const L: Record<string, Llamada> = {
     params: P_MES,
     args: (a) => ({ p_month: mes(a), p_company: null }),
   },
+  // Citas de toda la cuenta (Bryce, 2026-12-14; igual que la sección Citas de Administración):
+  // asesores en la Golden App, clientes desde su app y visitas de postventa. Tabla appointments (049),
+  // con la sesión de la persona: la base decide qué ve (el nombre del cliente solo si puede ver contactos).
+  citas: {
+    descripcion:
+      "Las citas agendadas en la empresa (asesores, clientes y postventa): fecha y hora de Lima, tipo (visita, llamada, videollamada), cliente, quién atiende y su área, estado (agendada, cumplida, cancelada o 'pasó sin marcar') y notas. Por defecto, de hoy a 7 días.",
+    params: {
+      desde: { type: "string", description: "Primer día AAAA-MM-DD. Por defecto hoy." },
+      hasta: { type: "string", description: "Último día AAAA-MM-DD. Por defecto 7 días después de 'desde'." },
+      estado: { type: "string", enum: ["agendada", "cumplida", "cancelada", "sin_marcar"], description: "Solo ese estado. 'sin_marcar' = agendadas cuya hora ya pasó." },
+    },
+    buscar: true,
+    leer: async (ctx, a) => {
+      const dia = (v: unknown) => (typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);
+      const desde = dia(a.desde) ?? hoyLima();
+      const mas = (f: string, n: number) => new Date(Date.parse(`${f}T12:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
+      const hasta = dia(a.hasta) ?? mas(desde, 6);
+      const { data, error } = await ctx.db
+        .from("appointments")
+        .select("id, user_id, contact_id, starts_at, minutes, kind, status, created_by, notes, contacts(name)")
+        .gte("starts_at", `${desde}T05:00:00Z`)
+        .lt("starts_at", `${mas(hasta, 1)}T05:00:00Z`)
+        .order("starts_at")
+        .limit(1000);
+      if (error) throw new Error(error.message);
+      const filas = (data ?? []) as unknown as { user_id: string; contact_id: string | null; starts_at: string; minutes: number; kind: string; status: string; created_by: string; notes: string | null; contacts: { name: string | null } | null }[];
+      const ids = [...new Set(filas.map((f) => f.user_id))];
+      const { data: perfiles } = ids.length
+        ? await ctx.db.from("profiles").select("user_id, full_name, email, area").in("user_id", ids)
+        : { data: [] };
+      const quien = new Map(((perfiles ?? []) as { user_id: string; full_name: string | null; email: string | null; area: string | null }[]).map((p) => [p.user_id, p]));
+      const ahora = Date.now();
+      const citas = filas
+        .map((f) => {
+          const lima = new Date(Date.parse(f.starts_at) - 5 * 3_600_000).toISOString();
+          const p = quien.get(f.user_id);
+          const sinMarcar = f.status === "agendada" && Date.parse(f.starts_at) < ahora;
+          return {
+            fecha: lima.slice(0, 10),
+            hora: lima.slice(11, 16),
+            minutos: f.minutes,
+            tipo: f.kind,
+            estado: sinMarcar ? "pasó sin marcar" : f.status,
+            cliente: f.contacts?.name ?? (f.contact_id ? "(sin permiso para ver el nombre)" : "sin cliente"),
+            atiende: p?.full_name || p?.email || "del equipo",
+            area: p?.area ?? null,
+            agendo: f.created_by === "cliente" ? "el cliente" : "el equipo",
+            notas: f.notes ?? "",
+          };
+        })
+        .filter((c) => !a.estado || (a.estado === "sin_marcar" ? c.estado === "pasó sin marcar" : c.estado === a.estado));
+      const lista = filtrar(citas, a.buscar) as typeof citas;
+      const cuenta = (e: string) => lista.filter((c) => c.estado === e).length;
+      return {
+        desde,
+        hasta,
+        total: lista.length,
+        agendadas: cuenta("agendada"),
+        cumplidas: cuenta("cumplida"),
+        canceladas: cuenta("cancelada"),
+        sin_marcar: cuenta("pasó sin marcar"),
+        items: lista,
+      };
+    },
+  },
   ventas_del_anio: {
     rpc: "ventas_lista",
-    descripcion: "El reporte de ventas del año de Administración: fecha, cliente, lote, asesor, supervisor, modalidad, precio y abonos.",
+    descripcion:
+      "El reporte de ventas del año de Administración (el de Sara): fecha, cliente, lote, asesor, supervisor, modalidad, precio, separación, inicial, recaudado, canal y contrato. Para el 'reporte del mes' filtra por la fecha de ese mes y da cada venta con esas columnas y el total (las liberadas no suman).",
     params: P_ANIO,
     args: (a) => ({ p_anio: anio(a) }),
     buscar: true,
@@ -629,11 +695,12 @@ export const DEF_AREAS: Record<Area, DefArea> = {
     boton: "🧾 Administración",
     nombre: "Golden Administración",
     queHace:
-      "caja chica, la cobranza del año, ventas, pagos fijos, planilla, comisiones, costos de obra, contratos y cartas, legalizaciones, compras de Técnica y los pedidos de las otras áreas",
+      "caja chica, la cobranza del año, ventas (y el reporte del mes como el de Sara), las citas que se agendan en la empresa, pagos fijos, planilla, comisiones, costos de obra, contratos y cartas, legalizaciones, compras de Técnica y los pedidos de las otras áreas",
     pagina: "la página de Administración",
     llamadas: [
       "caja_del_mes",
       "gastos_por_proyecto",
+      "citas",
       "recaudo_del_anio",
       "recaudo_por_cuenta",
       "ventas_del_anio",
@@ -779,6 +846,12 @@ export function instruccionesArea(area: Area, ctx: ContextoArea): string {
       ? "- Eres la vista GENERAL: da resúmenes, totales, comparaciones y alertas de todas las áreas, no listas largas. Para el detalle, sugiere entrar al asistente del área (/administracion, /cobranzas, /marketing, /tecnica, /legal) o pedírtelo expresamente."
       : "- Eres la vista en DETALLE de tu área: da la información completa y minuciosa (cada cliente, monto, fecha, estado y responsable que traiga la herramienta). Si es muy larga, da primero los totales y luego el detalle por partes.",
     "- Cuida los datos personales: da el DNI o el teléfono de un cliente sólo si lo piden.",
+    ...(area === "administracion" || area === "gerencia"
+      ? [
+          // Celeste, 2026-12-14: así se clasifica hoy la caja chica.
+          "- Caja chica: el rubro 'otros' se llama *General* (almuerzos, guardianía, pagos a proveedores, útiles de oficina; el detalle va en el concepto). Legal = legalizaciones y cartas notariales. 'tramite' y 'proveedores' son de gastos viejos: ya no se usan. Si eligieron \"Otra área\", el concepto empieza con esa área (ej. \"Seguridad: compra de candado\"). Solo Obra lleva proyecto, casa o lugar; las demás áreas son gasto general. El motivo solo es obligatorio en gastos de más de S/ 500 y en devoluciones.",
+        ]
+      : []),
   ].join("\n");
 }
 
