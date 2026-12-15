@@ -42,12 +42,24 @@ export const META_OAUTH_SCOPES = [
   'pages_show_list',
   'pages_read_engagement',
   'pages_manage_metadata',
-  'leads_retrieval',
   // Messenger e Instagram en la bandeja (053).
   'pages_messaging',
   'instagram_basic',
   'instagram_manage_messages',
 ] as const;
+
+/**
+ * Formularios de anuncios: solo cuando se conecta desde los ajustes del CRM
+ * (pestaña de leads). Las apps de clientes piden solo mensajes (2026-12-15):
+ * `leads_retrieval` va atado a Ads Management en la revisión de Meta y, sin
+ * aprobar, haría fallar el login de cualquier cliente que no sea Tester.
+ */
+export const META_OAUTH_SCOPE_LEADS = 'leads_retrieval' as const;
+
+/** Los permisos del login: mensajes siempre, leads solo si se piden. */
+export function scopesDelLogin(conLeads = false): string[] {
+  return conLeads ? [...META_OAUTH_SCOPES, META_OAUTH_SCOPE_LEADS] : [...META_OAUTH_SCOPES];
+}
 
 /** State payload lifetime. Long enough to log in, short enough to matter. */
 const STATE_TTL_MS = 10 * 60 * 1000;
@@ -169,12 +181,13 @@ export function buildAuthorizeUrl(
   accountId: string,
   redirectUri: string,
   desdeApp?: DesdeApp,
+  conLeads = false,
 ): string {
   const params = new URLSearchParams({
     client_id: appId(),
     redirect_uri: redirectUri,
     state: signState(accountId, desdeApp),
-    scope: META_OAUTH_SCOPES.join(','),
+    scope: scopesDelLogin(conLeads).join(','),
     response_type: 'code',
   });
   return `${DIALOG_BASE}?${params.toString()}`;
@@ -284,12 +297,19 @@ export async function subscribePageToApp(
   // Leads + mensajes de Messenger. Una conexión hecha antes de pedir
   // `pages_messaging` no puede suscribirse a mensajes: entonces se queda
   // sólo con leads, que es lo que ya funcionaba.
+  // Sin `leads_retrieval` (login de las apps, 2026-12-15) Meta rechaza
+  // `leadgen`: entonces solo mensajes.
   try {
     await intentar('leadgen,messages,messaging_postbacks');
     return { messaging: true };
   } catch {
-    await intentar('leadgen');
-    return { messaging: false };
+    try {
+      await intentar('messages,messaging_postbacks');
+      return { messaging: true };
+    } catch {
+      await intentar('leadgen');
+      return { messaging: false };
+    }
   }
 }
 
