@@ -25,3 +25,22 @@ describe('buildSystemPrompt: no repetir', () => {
     }
   })
 })
+
+describe('buildSystemPrompt: agenda por llamada (127)', () => {
+  it('sin agenda y por llamada: avisa que llaman y no pide horas', () => {
+    const p = buildSystemPrompt({ userPrompt: 'Broker Home', mode: 'auto_reply', agenda: null, nuncaSeCalla: true, agendaPorLlamada: true })
+    expect(p).toMatch(/APPOINTMENTS BY PHONE CALL/)
+    expect(p).toMatch(/te vamos a llamar en breve/)
+    expect(p).not.toMatch(/ask which day and time suits the customer/)
+  })
+  it('sin la bandera sigue igual que antes', () => {
+    const p = buildSystemPrompt({ userPrompt: 'x', mode: 'auto_reply', agenda: null })
+    expect(p).not.toMatch(/APPOINTMENTS BY PHONE CALL/)
+    expect(p).toMatch(/ask which day and time suits the customer/)
+  })
+  it('con agenda prendida la bandera no cambia nada', () => {
+    const p = buildSystemPrompt({ userPrompt: 'x', mode: 'auto_reply', agenda: { horasLibres: 'lunes 10:00' }, agendaPorLlamada: true })
+    expect(p).not.toMatch(/APPOINTMENTS BY PHONE CALL/)
+    expect(p).toMatch(/\[\[AGENDAR:/)
+  })
+})

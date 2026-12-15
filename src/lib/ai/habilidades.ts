@@ -45,3 +45,18 @@ export async function iaMueveEtapas(db: SupabaseClient, accountId: string): Prom
     return true
   }
 }
+
+/**
+ * ¿La IA de esta cuenta agenda por llamada (127)? En vez de ofrecer horas,
+ * le dice al cliente que en breve lo llaman para agendar. Nunca lanza: si la
+ * 127 no se corrió o la base falla, sigue como siempre (no).
+ */
+export async function iaAgendaPorLlamada(db: SupabaseClient, accountId: string): Promise<boolean> {
+  try {
+    const { data, error } = await db.from('accounts').select('ai_agenda_por_llamada').eq('id', accountId).maybeSingle()
+    if (error || !data) return false
+    return (data as { ai_agenda_por_llamada?: boolean | null }).ai_agenda_por_llamada === true
+  } catch {
+    return false
+  }
+}

@@ -11,7 +11,7 @@ import { notifyConversation } from '@/lib/push/send'
 import { diasLibres, equipoQuePuedeAgendar } from '@/lib/agenda/slots'
 import { agendaEnTexto, esTipoDeCita, reservarCita } from '@/lib/agenda/reservar'
 import { cuentaConEtapas, moverEtapa } from '@/lib/etapas/mover'
-import { iaMueveEtapas } from './habilidades'
+import { iaAgendaPorLlamada, iaMueveEtapas } from './habilidades'
 import { catalogoDeGolden, catalogoEnTexto, esCuentaDeGolden, sinCatalogoPegado } from '@/lib/golden/catalogo'
 
 /** Respuestas por chat cuando la cuenta pide que la IA nunca se calle. */
@@ -78,6 +78,7 @@ export async function dispatchInboundToAiReply(
     if (autoResponders && autoResponders.length > 0) return
 
     const modo = await modoDeLaCuenta(db, accountId)
+    const porLlamada = !modo.agenda && (await iaAgendaPorLlamada(db, accountId))
 
     const { data: conv, error: convErr } = await db
       .from('conversations')
@@ -113,6 +114,7 @@ export async function dispatchInboundToAiReply(
       esGolden: esCuentaDeGolden(accountId),
       marca: modo.marca,
       portalDeClientes: modo.portalDeClientes,
+      porLlamada,
     })
 
     // Ground the reply in the account's knowledge base (best-effort).
@@ -142,6 +144,7 @@ export async function dispatchInboundToAiReply(
       nuncaSeCalla: modo.soloElBoton,
       catalogo: catalogo ? catalogoEnTexto(catalogo) : null,
       etapas,
+      agendaPorLlamada: porLlamada,
     })
 
     const generado = await generateReply({ config, systemPrompt, messages })
@@ -266,7 +269,7 @@ export async function dispatchInboundToAiReply(
 async function fichaDelContacto(
   db: ReturnType<typeof supabaseAdmin>,
   contactId: string,
-  cuenta: { esGolden: boolean; marca: string | null; portalDeClientes: boolean },
+  cuenta: { esGolden: boolean; marca: string | null; portalDeClientes: boolean; porLlamada?: boolean },
 ): Promise<string> {
   const { data: contacto } = await db
     .from('contacts')
@@ -294,6 +297,11 @@ async function fichaDelContacto(
       cuenta.esGolden
         ? '- No le ofrezcas comprar: ayúdalo con su cuota, su voucher o su documento, y si pide detalles de su caso pásalo a cobranzas.'
         : '- No le ofrezcas comprar: ayúdalo con su cuota o su documento, y si pide detalles de su caso pásalo a un asesor.',
+    )
+  } else if (cuenta.porLlamada) {
+    partes.push(
+      '- TODAVÍA NO ES CLIENTE: es alguien interesado. Averigua qué busca y llévalo a dejar su nombre para que el equipo lo llame en breve y agende con él en la llamada.',
+      '- No le ofrezcas ni le pidas horarios: la cita se agenda en la llamada.',
     )
   } else {
     partes.push(
