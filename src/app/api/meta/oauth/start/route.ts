@@ -26,7 +26,8 @@ export async function GET(request: Request) {
     }
 
     const redirectUri = `${getBaseUrl(request)}/api/meta/oauth/callback`;
-    return NextResponse.redirect(buildAuthorizeUrl(accountId, redirectUri));
+    // Desde los ajustes del CRM se conectan también los formularios de anuncios.
+    return NextResponse.redirect(buildAuthorizeUrl(accountId, redirectUri, undefined, true));
   } catch (err) {
     return toErrorResponse(err);
   }
