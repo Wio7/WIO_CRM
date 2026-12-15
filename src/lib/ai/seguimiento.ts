@@ -26,6 +26,7 @@ import { iaPrendidaEnElHilo } from './interruptores'
 import { buildConversationContext } from './context'
 import { generateReply } from './generate'
 import { buildSystemPrompt } from './defaults'
+import { iaAgendaPorLlamada } from './habilidades'
 import { diasLibres, equipoQuePuedeAgendar } from '@/lib/agenda/slots'
 import { agendaEnTexto } from '@/lib/agenda/reservar'
 import { catalogoDeGolden, catalogoEnTexto, esCuentaDeGolden, sinCatalogoPegado } from '@/lib/golden/catalogo'
@@ -249,15 +250,17 @@ async function redactarToque(
     }
   }
 
+  const porLlamada = !agenda && (await iaAgendaPorLlamada(db, args.accountId))
   const catalogo = esCuentaDeGolden(args.accountId) ? await catalogoDeGolden() : null
   const instrucciones = catalogo ? sinCatalogoPegado(args.config.systemPrompt) : args.config.systemPrompt
 
   const { text } = await generateReply({
     config: args.config,
     systemPrompt: buildSystemPrompt({
-      userPrompt: [instrucciones, instruccionDelToque(args.paso, args.silencioMin)].filter(Boolean).join('\n\n'),
+      userPrompt: [instrucciones, instruccionDelToque(args.paso, args.silencioMin, porLlamada)].filter(Boolean).join('\n\n'),
       mode: 'auto_reply',
       agenda,
+      agendaPorLlamada: porLlamada,
       nuncaSeCalla: true,
       catalogo: catalogo ? catalogoEnTexto(catalogo) : null,
     }),
@@ -266,7 +269,7 @@ async function redactarToque(
   return text || null
 }
 
-function instruccionDelToque(paso: number, silencioMin: number): string {
+export function instruccionDelToque(paso: number, silencioMin: number, porLlamada = false): string {
   const horas = Math.round(silencioMin / 60)
   const comun = [
     'ESTÁS RETOMANDO TÚ, EL CLIENTE NO HA CONTESTADO.',
@@ -281,7 +284,9 @@ function instruccionDelToque(paso: number, silencioMin: number): string {
     // 3 h
     'Dale un dato nuevo y concreto de lo que le interesaba —un precio, un tamaño, una facilidad de pago— y termina invitándole a ver el proyecto.',
     // 6 h
-    'Ofrécele directamente dos horas concretas de la lista para una videollamada o una visita, y dile que sólo tiene que elegir una.',
+    porLlamada
+      ? 'Invítalo a conocer el proyecto y dile que, si le parece, lo llamamos en breve para agendar su visita. No le ofrezcas ni le pidas horas.'
+      : 'Ofrécele directamente dos horas concretas de la lista para una videollamada o una visita, y dile que sólo tiene que elegir una.',
     // 23 h
     'Es tu última oportunidad de escribirle libremente por hoy. Sé cálido y breve, déjale claro que sigues ahí cuando quiera, y dale una razón para contestar hoy mismo. No menciones ninguna ventana de tiempo ni ninguna limitación de WhatsApp.',
   ]

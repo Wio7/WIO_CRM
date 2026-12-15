@@ -92,6 +92,12 @@ export function buildSystemPrompt(args: {
   catalogo?: string | null
   /** La cuenta usa etapas del cliente (100): la IA puede marcar seguimiento o perdido. */
   etapas?: boolean
+  /**
+   * Cuenta con `ai_agenda_por_llamada` (127, Broker Home 2026-12-15): sin
+   * agenda, la IA no ofrece ni pide horas; avisa que en breve lo llaman
+   * para agendar y el asesor agenda en la llamada.
+   */
+  agendaPorLlamada?: boolean
 }): string {
   const { userPrompt, mode, knowledge } = args
   const parts: string[] = [
@@ -154,7 +160,18 @@ export function buildSystemPrompt(args: {
     )
   }
 
-  if (mode === 'auto_reply' && !args.agenda) {
+  if (mode === 'auto_reply' && !args.agenda && args.agendaPorLlamada) {
+    // Julio (Broker Home, 2026-12-15): cuando la IA proponía horarios los
+    // clientes se confundían y no agendaban. Él agenda en la llamada.
+    parts.push(
+      'APPOINTMENTS BY PHONE CALL: you never book, propose, offer or ask for a day, date or time for a visit, call or meeting, and you never list available hours. ' +
+        'When the customer wants to visit, wants to meet, asks to be scheduled, or shows real buying interest, ask for their name if you do not have it yet and tell them, in your own words, that the team will call them shortly to schedule it on the call (for example: "te vamos a llamar en breve para agendar tu visita en la llamada"). ' +
+        'If they propose a time themselves, do not confirm it: thank them and say that on the call the team will coordinate the day and time with them. ' +
+        'This phone call is the one exception to the rule about not leaving the customer waiting for someone: saying the team will call them is correct. Keep answering any other question normally. ' +
+        `Add ${HANDOFF_SENTINEL} at the very end of that message so the advisor gets the alert and calls the customer. ` +
+        'Never say or imply that anything is already booked, scheduled, registered or confirmed.',
+    )
+  } else if (mode === 'auto_reply' && !args.agenda) {
     // Sin agenda la IA no puede reservar nada. En Broker Home (2026-11-15)
     // decía "Queda registrado para el lunes a las 10:00" y "Te agendo para
     // las 6pm" sin que existiera ninguna cita: el cliente iba y no había nadie.

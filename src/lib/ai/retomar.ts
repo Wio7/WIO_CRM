@@ -19,6 +19,7 @@ import { iaPrendidaEnElHilo } from './interruptores'
 import { buildConversationContext } from './context'
 import { generateReply } from './generate'
 import { buildSystemPrompt } from './defaults'
+import { iaAgendaPorLlamada } from './habilidades'
 import { diasLibres, equipoQuePuedeAgendar } from '@/lib/agenda/slots'
 import { agendaEnTexto } from '@/lib/agenda/reservar'
 import { catalogoDeGolden, catalogoEnTexto, esCuentaDeGolden, sinCatalogoPegado } from '@/lib/golden/catalogo'
@@ -78,15 +79,17 @@ export async function retomarConLaIa(args: {
       }
     }
 
+    const porLlamada = !agenda && (await iaAgendaPorLlamada(db, accountId))
     const catalogo = esCuentaDeGolden(accountId) ? await catalogoDeGolden() : null
     const instrucciones = catalogo ? sinCatalogoPegado(config.systemPrompt) : config.systemPrompt
 
     const { text } = await generateReply({
       config,
       systemPrompt: buildSystemPrompt({
-        userPrompt: [instrucciones, INSTRUCCION].filter(Boolean).join('\n\n'),
+        userPrompt: [instrucciones, porLlamada ? INSTRUCCION_POR_LLAMADA : INSTRUCCION].filter(Boolean).join('\n\n'),
         mode: 'auto_reply',
         agenda,
+        agendaPorLlamada: porLlamada,
         nuncaSeCalla: true,
         catalogo: catalogo ? catalogoEnTexto(catalogo) : null,
       }),
@@ -115,3 +118,9 @@ const INSTRUCCION = [
   'No preguntes en qué puedes ayudar, que es empezar de cero, y no menciones al asesor como alguien a quien haya que volver a llamar.',
   'Si ya había una cita agendada, pregunta por ella. Si no la hubo y el cliente seguía buscando, vuelve a ofrecerle hora.',
 ].join('\n')
+
+// 127: la cuenta agenda por llamada, así que la IA no vuelve a ofrecer hora.
+const INSTRUCCION_POR_LLAMADA = INSTRUCCION.replace(
+  'vuelve a ofrecerle hora.',
+  'dile que lo llamamos en breve para agendar su visita, sin ofrecerle horas.',
+)
