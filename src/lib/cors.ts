@@ -31,6 +31,8 @@ const APPS_PROPIAS = [
   'https://app-susan.vercel.app',
   // Panel del equipo de Xdel Barbershop: pregunta /api/cuenta/estado (2026-12-13).
   'https://barbershop-xdel.vercel.app',
+  // App de prueba de Mónica Tejada Inmobiliaria, en su dominio de Vercel (2026-12-17).
+  'https://app-monica-tejada.vercel.app',
 ];
 
 function allowedOrigins(): string[] {
