@@ -33,6 +33,8 @@ const APPS_PROPIAS = [
   'https://barbershop-xdel.vercel.app',
   // App de prueba de Mónica Tejada Inmobiliaria, en su dominio de Vercel (2026-12-17).
   'https://app-monica-tejada.vercel.app',
+  // Tienda y panel OmniLife de Grupo Aphaen: bandeja de WhatsApp, Mis redes y Asistente IA (2026-12-18).
+  'https://grupo-aphaen.vercel.app',
 ];
 
 function allowedOrigins(): string[] {
