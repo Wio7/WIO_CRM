@@ -26,6 +26,7 @@ describe('origenPermitido', () => {
   it('deja entrar a la app de Susan en su dominio de Vercel, no a otras de vercel.app', () => {
     expect(origenPermitido('https://app-susan.vercel.app')).toBe(true)
     expect(origenPermitido('https://app-susan-otra.vercel.app')).toBe(false)
+    expect(origenPermitido('https://app-monica-tejada.vercel.app')).toBe(true)
   })
 
   it('sigue leyendo la lista exacta de APP_CORS_ORIGINS', () => {
