@@ -49,6 +49,16 @@ import {
   type BorradorCobro,
 } from "./cobros";
 import {
+  HERRAMIENTAS_PEDIDO,
+  INSTRUCCIONES_PEDIDO,
+  ejecutorPedido,
+  lineaDePedido,
+  pasoSiguiente,
+  registrarPedido,
+  textoDelPedido,
+  type BorradorPedido,
+} from "./pedidos-tecnica";
+import {
   MODOS,
   aWhatsApp,
   esSoloSaludo,
@@ -441,6 +451,7 @@ class Turno {
     let respuesta: string;
     let propuesta: ReturnType<ReturnType<typeof ejecutorCaja>["propuesta"]> = null;
     let cobro: { id: string; borrador: BorradorCobro } | null = null;
+    let pedido: { id: string; borrador: BorradorPedido } | null = null;
     try {
       if (modo === "app") {
         respuesta = await this.preguntarApp(pregunta);
@@ -467,16 +478,23 @@ class Turno {
             modo === "cobranzas"
               ? ejecutorCobro({ db, admin: this.db, accountId: this.persona.accountId, userId: this.persona.userId })
               : null;
+          // Técnica además registra pedidos de materiales (pedidos-tecnica.ts).
+          const pedidos =
+            modo === "tecnica"
+              ? ejecutorPedido({ db, admin: this.db, accountId: this.persona.accountId, userId: this.persona.userId })
+              : null;
+          const extra = pagos ? INSTRUCCIONES_COBRO : pedidos ? INSTRUCCIONES_PEDIDO : null;
           respuesta = await conversar({
             db,
             accountId: this.persona.accountId,
-            sistema: pagos ? `${instruccionesArea(modo, ctx)}\n${INSTRUCCIONES_COBRO}` : instruccionesArea(modo, ctx),
-            herramientas: pagos ? [...herramientasArea(modo), ...HERRAMIENTAS_COBRO] : herramientasArea(modo),
-            ejecutar: (n, a) => (pagos?.maneja(n) ? pagos.ejecutar(n, a) : delArea(n, a)),
+            sistema: extra ? `${instruccionesArea(modo, ctx)}\n${extra}` : instruccionesArea(modo, ctx),
+            herramientas: [...herramientasArea(modo), ...(pagos ? HERRAMIENTAS_COBRO : []), ...(pedidos ? HERRAMIENTAS_PEDIDO : [])],
+            ejecutar: (n, a) => (pagos?.maneja(n) ? pagos.ejecutar(n, a) : pedidos?.maneja(n) ? pedidos.ejecutar(n, a) : delArea(n, a)),
             historial,
             pregunta,
           });
           cobro = pagos?.propuesta() ?? null;
+          pedido = pedidos?.propuesta() ?? null;
         } else {
           const db = await clienteDeLaPersona(this.persona.userId);
           const ctx = { db, nombre: this.persona.nombre };
@@ -527,6 +545,20 @@ class Turno {
           { id: `cobro:si:${cobro.id}`, title: "✅ Sí, guardar" },
           { id: `cobro:corregir:${cobro.id}`, title: "✏️ Corregir" },
           { id: `cobro:cancelar:${cobro.id}`, title: "❌ Cancelar" },
+        ],
+      });
+    }
+    if (pedido) {
+      await sendInteractiveButtons({
+        phoneNumberId: this.e.phoneNumberId,
+        accessToken: this.e.accessToken,
+        to: this.e.mensaje.from,
+        bodyText: recortar(textoDelPedido(pedido.borrador), 1024),
+        footerText: "El borrador vence en 10 minutos",
+        buttons: [
+          { id: `pedido:si:${pedido.id}`, title: "✅ Sí, guardar" },
+          { id: `pedido:corregir:${pedido.id}`, title: "✏️ Corregir" },
+          { id: `pedido:cancelar:${pedido.id}`, title: "❌ Cancelar" },
         ],
       });
     }
@@ -645,6 +677,8 @@ class Turno {
     if (m) return this.decidirBorrador(m[1] as "si" | "corregir" | "cancelar", m[2]);
     const c = id.match(/^cobro:(si|corregir|cancelar):([0-9a-f-]{36})$/);
     if (c && this.persona.modos.includes("cobranzas")) return this.decidirCobro(c[1] as "si" | "corregir" | "cancelar", c[2]);
+    const p = id.match(/^pedido:(si|corregir|cancelar):([0-9a-f-]{36})$/);
+    if (p && this.persona.modos.includes("tecnica")) return this.decidirPedido(p[1] as "si" | "corregir" | "cancelar", p[2]);
     return this.abrir();
   }
 
@@ -658,7 +692,7 @@ class Turno {
       .eq("user_id", this.persona.userId)
       .eq("account_id", this.persona.accountId)
       .maybeSingle();
-    if (!d || (d.command as { tipo?: string } | null)?.tipo === "cobro") {
+    if (!d || ["cobro", "pedido"].includes((d.command as { tipo?: string } | null)?.tipo ?? "")) {
       await this.enviar(`${marca}\nNo encontré ese borrador.`);
       return;
     }
@@ -772,6 +806,90 @@ class Turno {
       await cerrar("failed");
       await this.recordar("cobranzas", "assistant", `(No se registró ${linea}: ${motivo})`);
       await this.enviar(`${marca}\nNo se registró: ${motivo}`);
+    }
+  }
+
+  /** Igual que los demás: sólo el botón "Sí, guardar" crea el pedido de materiales. */
+  private async decidirPedido(accion: "si" | "corregir" | "cancelar", borradorId: string) {
+    const marca = MODOS.tecnica.marca;
+    const { data: d } = await this.db
+      .from("whatsapp_team_drafts")
+      .select("id, command, summary, status, expires_at, result_id")
+      .eq("id", borradorId)
+      .eq("user_id", this.persona.userId)
+      .eq("account_id", this.persona.accountId)
+      .maybeSingle();
+    if (!d || (d.command as { tipo?: string } | null)?.tipo !== "pedido") {
+      await this.enviar(`${marca}\nNo encontré ese borrador.`);
+      return;
+    }
+    if (this.sesion.mode !== "tecnica") await this.guardarSesion({ mode: "tecnica" });
+    const borrador = JSON.parse(d.summary as string) as BorradorPedido;
+    const linea = lineaDePedido(borrador);
+    // "saved" sin result_id: otro toque lo está creando y todavía puede fallar.
+    const estaGuardando = `${marca}\nEse pedido ya se está guardando: ${linea}. En un momento te confirmo aquí mismo.`;
+    const yaGuardado = `${marca}\nEse pedido ya se guardó: ${linea}. Está en Pedidos, en la página de Técnica.`;
+    if (d.status === "saved") {
+      await this.enviar(d.result_id ? yaGuardado : estaGuardando);
+      return;
+    }
+    if (d.status !== "pending") {
+      await this.enviar(`${marca}\nEse borrador ya no está activo. Si quieres registrarlo, dímelo de nuevo.`);
+      return;
+    }
+    // tecnica_pedido_crear no reconoce repetidos: primero se aparta el borrador y
+    // sólo el toque que lo aparta crea el pedido (dos toques a la vez = un pedido).
+    const apartar = async (status: "saved" | "cancelled") => {
+      const { data, error } = await this.db
+        .from("whatsapp_team_drafts")
+        .update({ status, decided_at: new Date().toISOString() })
+        .eq("id", d.id)
+        .eq("status", "pending")
+        .select("id");
+      if (error) throw new Error(error.message);
+      return !!data?.length;
+    };
+
+    if (accion !== "si") {
+      if (!(await apartar("cancelled"))) {
+        await this.enviar(`${marca}\nEse borrador ya se había decidido. Míralo en Pedidos, en la página de Técnica.`);
+        return;
+      }
+      const corregir = accion === "corregir";
+      await this.recordar(
+        "tecnica",
+        "assistant",
+        corregir
+          ? `(Quiere corregir el pedido: ${recortar(JSON.stringify(borrador), 3000)}. Pregúntale qué cambia y vuelve a proponerlo completo.)`
+          : `(Canceló el pedido: ${linea}. No se guardó.)`,
+      );
+      await this.enviar(corregir ? `${marca}\n¿Qué cambio? Dímelo y lo armo de nuevo.` : `${marca}\nCancelado. No guardé nada.`);
+      return;
+    }
+    if (new Date(d.expires_at as string).getTime() < Date.now()) {
+      await apartar("cancelled");
+      await this.enviar(`${marca}\nEse borrador venció (duran 10 minutos). Dímelo de nuevo y lo vuelvo a armar.`);
+      return;
+    }
+    // La sesión va antes de apartar: si falla, el borrador sigue vivo para otro toque.
+    const db = await clienteDeLaPersona(this.persona.userId);
+    if (!(await apartar("saved"))) {
+      // Otro toque lo decidió antes: se dice lo que quedó de verdad.
+      const { data: final } = await this.db.from("whatsapp_team_drafts").select("status, result_id").eq("id", d.id).maybeSingle();
+      await this.enviar(final?.status === "saved" ? (final.result_id ? yaGuardado : estaGuardando) : `${marca}\nEse borrador ya no está activo: no se guardó. Si lo quieres, dímelo de nuevo.`);
+      return;
+    }
+    const cerrar = (cambios: Record<string, unknown>) => this.db.from("whatsapp_team_drafts").update(cambios).eq("id", d.id);
+    try {
+      const id = await registrarPedido(db, borrador);
+      await cerrar({ result_id: id || null });
+      await this.recordar("tecnica", "assistant", `(Guardado: pedido de ${linea})`);
+      await this.enviar(`${marca}\nListo, pedido guardado: ${linea}. ${await pasoSiguiente(db, id)}`);
+    } catch (err) {
+      const motivo = err instanceof Error ? err.message : "Error desconocido";
+      await cerrar({ status: "failed" });
+      await this.recordar("tecnica", "assistant", `(No se guardó el pedido de ${linea}: ${motivo})`);
+      await this.enviar(`${marca}\nNo se pudo confirmar el pedido: ${motivo}. Antes de repetirlo, mira si aparece en Pedidos, en la página de Técnica.`);
     }
   }
 

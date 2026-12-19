@@ -51,7 +51,12 @@ function consulta(tabla: string) {
     },
     maybeSingle: async () => ({ data: filas()[0] ?? null, error: null }),
     then: (resolver: (v: unknown) => void) => {
-      if (operacion === "update") filas().forEach((f) => Object.assign(f, cambios));
+      if (operacion === "update") {
+        // Como Postgres: devuelve las filas que cambió, aunque ya no cumplan el filtro.
+        const tocadas = filas();
+        tocadas.forEach((f) => Object.assign(f, cambios));
+        return resolver({ data: tocadas, error: null });
+      }
       if (operacion === "delete") tablas[tabla] = (tablas[tabla] ?? []).filter((f) => !filas().includes(f));
       resolver({ data: filas().slice(0, limite), error: null });
     },
