@@ -4,9 +4,10 @@ import { iaPrendidaEnElHilo } from './interruptores'
 import { buildConversationContext } from './context'
 import { retrieveKnowledge } from './knowledge'
 import { generateReply } from './generate'
-import { buildSystemPrompt } from './defaults'
+import { buildSystemPrompt, MAX_MEDIOS_POR_RESPUESTA } from './defaults'
+import { mediosDeLaCuenta, tipoDeMedio } from './medios'
 import { latestUserMessage } from './query'
-import { engineSendText } from '@/lib/flows/meta-send'
+import { engineSendMedia, engineSendText } from '@/lib/flows/meta-send'
 import { notifyConversation } from '@/lib/push/send'
 import { diasLibres, equipoQuePuedeAgendar } from '@/lib/agenda/slots'
 import { agendaEnTexto, esTipoDeCita, reservarCita } from '@/lib/agenda/reservar'
@@ -133,6 +134,10 @@ export async function dispatchInboundToAiReply(
     // casas, los lotes y los departamentos.
     const catalogo = esCuentaDeGolden(accountId) ? await catalogoDeGolden() : null
     const instrucciones = catalogo ? sinCatalogoPegado(config.systemPrompt) : config.systemPrompt
+    // Fotos, videos y PDF que puede mandar como archivo (2026-12-20): los de
+    // la app de la cuenta y los que el equipo escribió en lo que le enseñó.
+    const medios = await mediosDeLaCuenta(accountId, [config.systemPrompt, ...(knowledge ?? [])])
+
     // Con "mover etapas" apagado (125) el prompt no le habla de etapas.
     const etapas = (await cuentaConEtapas(db, accountId)) && (await iaMueveEtapas(db, accountId))
 
@@ -145,11 +150,18 @@ export async function dispatchInboundToAiReply(
       catalogo: catalogo ? catalogoEnTexto(catalogo) : null,
       etapas,
       agendaPorLlamada: porLlamada,
+      medios: medios.texto || null,
     })
 
     const generado = await generateReply({ config, systemPrompt, messages })
     let text = generado.text
     const { handoff, cita } = generado
+    // Solo lo que está en la lista permitida; lo demás se descarta.
+    const archivos = (generado.medios ?? [])
+      .filter((u) => medios.permitidos.has(u) && tipoDeMedio(u))
+      .slice(0, MAX_MEDIOS_POR_RESPUESTA)
+    // Si además pegó la URL de un archivo que va adjunto, se quita del texto.
+    for (const u of archivos) text = text.split(u).join('').replace(/[ \t]+\n/g, '\n').trim()
 
     // Seguimiento o perdido, según lo que dijo el cliente (100). Solo
     // avanza: un cliente que ya agendó no vuelve a "seguimiento".
@@ -187,7 +199,7 @@ export async function dispatchInboundToAiReply(
       }
     }
 
-    if (!text) {
+    if (!text && !archivos.length) {
       // Un modelo que no devuelve nada no puede dejar al cliente a
       // oscuras: se le contesta algo honesto y le suena el celular a quien
       // lleva la conversación.
@@ -248,13 +260,40 @@ export async function dispatchInboundToAiReply(
     )
     if (claimErr || claimed !== true) return
 
-    await engineSendText({
-      accountId,
-      userId: configOwnerUserId,
-      conversationId,
-      contactId,
-      text,
-    })
+    if (text) {
+      await engineSendText({
+        accountId,
+        userId: configOwnerUserId,
+        conversationId,
+        contactId,
+        text,
+      })
+    }
+
+    // Los archivos van después del texto que los presenta, uno por uno. Si
+    // uno falla, los demás igual salen y el asesor se entera.
+    for (const link of archivos) {
+      try {
+        await engineSendMedia({
+          accountId,
+          userId: configOwnerUserId,
+          conversationId,
+          contactId,
+          kind: tipoDeMedio(link)!,
+          link,
+          caption: medios.permitidos.get(link),
+          filename: tipoDeMedio(link) === 'document' ? link.split('/').pop() : undefined,
+        })
+      } catch (err) {
+        console.error('[ai auto-reply] media send failed:', link, err)
+        await avisarAlAsesor(db, {
+          accountId,
+          conversationId,
+          titulo: 'No se pudo enviar un archivo',
+          cuerpo: 'La asistente quiso mandar una foto o video y WhatsApp no lo aceptó. Revisa el chat.',
+        })
+      }
+    }
   } catch (err) {
     console.error('[ai auto-reply] dispatch failed:', err)
   }

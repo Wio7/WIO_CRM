@@ -9,6 +9,7 @@ function fakeDb(rows: unknown[]): SupabaseClient {
     from: () => chain,
     select: () => chain,
     eq: () => chain,
+    in: () => chain,
     order: () => chain,
     limit: () => Promise.resolve({ data: rows, error: null }),
   }
@@ -49,5 +50,19 @@ describe('buildConversationContext', () => {
       'conv-1',
     )
     expect(out).toEqual([{ role: 'user', content: 'real' }])
+  })
+
+  it('shows media in the thread so the AI knows what was already sent', async () => {
+    const out = await buildConversationContext(
+      fakeDb([
+        { sender_type: 'bot', content_type: 'video', content_text: 'Video de Las Rocas' },
+        { sender_type: 'customer', content_type: 'image', content_text: null },
+      ]),
+      'conv-1',
+    )
+    expect(out).toEqual([
+      { role: 'user', content: '[El cliente envió una foto]' },
+      { role: 'assistant', content: '[Ya enviado al cliente: un video — Video de Las Rocas]' },
+    ])
   })
 })

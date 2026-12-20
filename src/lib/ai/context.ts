@@ -4,7 +4,31 @@ import { aiContextMessageLimit } from './defaults'
 
 interface DbMessage {
   sender_type: 'customer' | 'agent' | 'bot'
+  content_type?: string | null
   content_text: string | null
+}
+
+/** Archivos que la IA tiene que ver en el hilo, aunque no sean texto. */
+const TIPOS_CON_ARCHIVO = ['image', 'video', 'document', 'audio'] as const
+const NOMBRE_DEL_ARCHIVO: Record<string, string> = {
+  image: 'una foto',
+  video: 'un video',
+  document: 'un documento',
+  audio: 'un audio',
+}
+
+/**
+ * Un archivo del hilo como una línea que el modelo entiende. Sin esto la IA
+ * no sabía qué fotos o videos ya se habían mandado y los repetía, o no se
+ * enteraba de que el cliente mandó una foto (Broker Home, 2026-12-20).
+ */
+export function archivoEnTexto(m: DbMessage): string {
+  const que = NOMBRE_DEL_ARCHIVO[m.content_type ?? ''] ?? 'un archivo'
+  const detalle = m.content_text?.trim()
+  if (m.sender_type === 'customer') {
+    return detalle ? `[El cliente envió ${que}: ${detalle}]` : `[El cliente envió ${que}]`
+  }
+  return detalle ? `[Ya enviado al cliente: ${que} — ${detalle}]` : `[Ya enviado al cliente: ${que}]`
 }
 
 /**
@@ -23,9 +47,9 @@ export async function buildConversationContext(
 ): Promise<ChatMessage[]> {
   const { data, error } = await db
     .from('messages')
-    .select('sender_type, content_text')
+    .select('sender_type, content_type, content_text')
     .eq('conversation_id', conversationId)
-    .eq('content_type', 'text')
+    .in('content_type', ['text', ...TIPOS_CON_ARCHIVO])
     .order('created_at', { ascending: false })
     .limit(limit)
 
@@ -33,9 +57,10 @@ export async function buildConversationContext(
 
   const rows = ((data ?? []) as DbMessage[]).reverse()
   return rows
-    .filter((m) => m.content_text && m.content_text.trim())
-    .map((m) => ({
-      role: m.sender_type === 'customer' ? 'user' : 'assistant',
-      content: m.content_text!.trim(),
-    }))
+    .map((m) => {
+      const esTexto = !m.content_type || m.content_type === 'text'
+      const content = esTexto ? (m.content_text ?? '').trim() : archivoEnTexto(m)
+      return { role: m.sender_type === 'customer' ? 'user' : 'assistant', content } as ChatMessage
+    })
+    .filter((m) => m.content)
 }
