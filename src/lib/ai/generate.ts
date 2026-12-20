@@ -1,5 +1,5 @@
 import { AiError, type AiConfig, type ChatMessage, type GenerateResult } from './types'
-import { AGENDA_SENTINEL_RE, ETAPA_SENTINEL_RE, HANDOFF_SENTINEL, aiRequestTimeoutMs } from './defaults'
+import { AGENDA_SENTINEL_RE, ETAPA_SENTINEL_RE, HANDOFF_SENTINEL, MEDIA_SENTINEL_RE, aiRequestTimeoutMs } from './defaults'
 import { generateOpenAi } from './providers/openai'
 import { generateAnthropic } from './providers/anthropic'
 
@@ -79,5 +79,9 @@ export function parseGeneration(raw: string): GenerateResult {
   }
   text = text.replace(new RegExp(ETAPA_SENTINEL_RE.source, 'gi'), '')
 
-  return { text: text.trim(), handoff, cita, ...(etapa ? { etapa } : {}) }
+  // Archivos que pidió mandar (2026-12-20). Se sacan del texto siempre.
+  const medios = [...new Set([...text.matchAll(new RegExp(MEDIA_SENTINEL_RE.source, 'gi'))].map((m) => m[1]))]
+  text = text.replace(new RegExp(MEDIA_SENTINEL_RE.source, 'gi'), '').replace(/[ \t]+\n/g, '\n')
+
+  return { text: text.trim(), handoff, cita, ...(etapa ? { etapa } : {}), ...(medios.length ? { medios } : {}) }
 }

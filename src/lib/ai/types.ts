@@ -47,6 +47,11 @@ export interface GenerateResult {
   cita?: { cuandoIso: string; tipo: string } | null
   /** Etapa que el modelo marcó con `[[ETAPA:…]]` (migración 100). */
   etapa?: 'seguimiento' | 'perdido' | null
+  /**
+   * Archivos que el modelo pidió mandar (`[[ENVIAR:<url>]]`), sin repetir y
+   * en orden. El servidor solo envía los que están en la lista permitida.
+   */
+  medios?: string[]
 }
 
 /**
