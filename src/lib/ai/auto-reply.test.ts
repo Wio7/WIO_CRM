@@ -26,6 +26,11 @@ const h = vi.hoisted(() => ({
 }))
 
 vi.mock('./config', () => ({ loadAiConfig: h.loadAiConfig }))
+// El turno (humano escribiendo, ráfagas) se prueba aparte en turno.test.ts.
+vi.mock('./turno', () => ({
+  turnoDeLaIa: async () => ({ turno: 'responder', ultimoCliente: null }),
+  esperaRafagaMs: () => 0,
+}))
 vi.mock('./context', () => ({ buildConversationContext: h.buildConversationContext }))
 vi.mock('./knowledge', () => ({ retrieveKnowledge: h.retrieveKnowledge }))
 vi.mock('./generate', () => ({ generateReply: h.generateReply }))

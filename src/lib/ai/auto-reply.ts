@@ -6,6 +6,7 @@ import { retrieveKnowledge } from './knowledge'
 import { generateReply } from './generate'
 import { buildSystemPrompt, MAX_MEDIOS_POR_RESPUESTA } from './defaults'
 import { mediosDeLaCuenta, tipoDeMedio } from './medios'
+import { esperaRafagaMs, turnoDeLaIa } from './turno'
 import { latestUserMessage } from './query'
 import { engineSendMedia, engineSendText } from '@/lib/flows/meta-send'
 import { notifyConversation } from '@/lib/push/send'
@@ -106,6 +107,15 @@ export async function dispatchInboundToAiReply(
     // el tope queda alto, solo como freno si dos bots se contestan solos.
     const tope = modo.soloElBoton ? TOPE_SI_NUNCA_SE_CALLA : config.autoReplyMaxPerConversation
     if (conv.ai_reply_count >= tope) return
+
+    // ¿Le toca? Si alguien del equipo está escribiendo, la IA no se mete; y
+    // si el cliente manda varios mensajes seguidos, se contesta una sola vez
+    // con todos juntos (turno.ts).
+    const primera = await turnoDeLaIa(db, conversationId)
+    if (primera.turno !== 'responder') return
+    const espera = esperaRafagaMs()
+    if (espera > 0) await new Promise((r) => setTimeout(r, espera))
+    if ((await turnoDeLaIa(db, conversationId, primera.ultimoCliente)).turno !== 'responder') return
 
     const messages = await buildConversationContext(db, conversationId)
     if (messages.length === 0) return
@@ -245,6 +255,10 @@ export async function dispatchInboundToAiReply(
         return
       }
     }
+
+    // Mientras pensaba pudo llegar otro mensaje o escribir Julio: se mira
+    // otra vez justo antes de mandar.
+    if ((await turnoDeLaIa(db, conversationId, primera.ultimoCliente)).turno !== 'responder') return
 
     // Atomically claim a reply slot: the cap check + increment happen in
     // one UPDATE, so concurrent inbounds can never overshoot the cap. If
