@@ -5,6 +5,7 @@ import { encrypt } from '@/lib/whatsapp/encryption'
 import { embeddedSignupApi, SignupError } from '@/lib/whatsapp/embedded-signup'
 import { parseSignupSession } from '@/lib/whatsapp/embedded-signup-session'
 import { choqueDeLinea } from '@/lib/whatsapp/mis-lineas'
+import { lineaFiltrada } from '@/lib/whatsapp/leads-validados'
 import { corsPreflight, withCors } from '@/lib/cors'
 
 // La app de Broker Home llama aquí con Bearer desde otro origen (116).
@@ -89,7 +90,15 @@ async function conectar(request: Request) {
     if (saveError) throw new Error()
 
     const warnings: string[] = []
-    if (coexistence) {
+    // Línea personal filtrada (129): ni se pide la agenda ni el historial del asesor.
+    let filtrada = false
+    if (personal) {
+      const { data: guardada, error: filtroError } = await supabase.from('whatsapp_config')
+        .select('*').eq('account_id', accountId).eq('phone_number_id', phoneId).maybeSingle()
+      if (filtroError || !guardada) throw new Error()
+      filtrada = lineaFiltrada(guardada)
+    }
+    if (coexistence && !filtrada) {
       for (const [column, type] of [
         ['contacts_sync_requested_at', 'smb_app_state_sync'],
         ['history_sync_requested_at', 'history'],
