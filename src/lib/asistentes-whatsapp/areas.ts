@@ -26,7 +26,7 @@ export interface ContextoArea {
   nombre: string;
 }
 
-type Herramienta = {
+export type Herramienta = {
   type: "function";
   function: { name: string; description: string; parameters: Record<string, unknown> };
 };
@@ -777,7 +777,7 @@ export const DEF_AREAS: Record<Area, DefArea> = {
     boton: "🔧 Técnica",
     nombre: "Golden Técnica",
     queHace:
-      "el resumen del mes, tus solicitudes (compras, caja chica), los pedidos, el almacén, las fichas técnicas, los proveedores y lo que te enviaron otras áreas",
+      "el resumen del mes, tus solicitudes (compras, caja chica), los pedidos (también los registras dictando la lista), el almacén, las fichas técnicas, los proveedores y lo que te enviaron otras áreas",
     pagina: "la página de Técnica",
     llamadas: [
       "resumen_tecnica",
