@@ -20,6 +20,7 @@ import { actualizarConversacion } from '@/lib/channels'
 import { transcribirAudioDeWhatsApp } from '@/lib/ai/transcribir'
 import { atenderEquipo } from '@/lib/asistentes-whatsapp/equipo'
 import { isOptOutMessage } from '@/lib/whatsapp/opt-out'
+import { seGuarda, type LineaFiltrable } from '@/lib/whatsapp/leads-validados'
 
 // The `after()` callback in POST runs within this route's max duration.
 // Inbound processing can fan out to per-media Meta verification calls, so
@@ -624,8 +625,12 @@ async function processMessage(
   accessToken: string,
   phoneNumberId: string,
   // Línea (fila de whatsapp_config) por la que entró el mensaje: define el hilo.
-  line: { id: string; area: string | null; is_primary?: boolean }
+  line: { id: string; area: string | null; is_primary?: boolean } & LineaFiltrable
 ) {
+  // Línea personal filtrada (129): si quien escribe no es un lead validado del
+  // asesor, el mensaje se descarta aquí, antes de guardar o contestar nada.
+  if (!(await seGuarda(supabaseAdmin(), line, message.from || contact?.wa_id || ''))) return
+
   // El equipo de Golden escribe al mismo número (075). Si quien escribe es
   // del equipo y tiene un modo (Golden Caja), lo atiende su asistente y el
   // mensaje no entra como de cliente: ni contacto, ni bandeja, ni IA de
