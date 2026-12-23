@@ -272,6 +272,13 @@ Paginated. Each message includes its `direction` (`inbound` /
 `content_*`. The conversation is verified to belong to your account
 first (`404` otherwise).
 
+### `GET /api/v1/messages/{id}/media`
+
+**Scope:** `messages:read`. Downloads the file attached to a message (audio,
+image, video, document) as raw bytes with its MIME type. Returns `404` when
+the message has no file or belongs to another account, and also when
+WhatsApp already dropped the file: Meta keeps received media for 7 days.
+
 ### `POST /api/v1/broadcasts`
 
 Launch a template broadcast to a list of recipients. Scope:
