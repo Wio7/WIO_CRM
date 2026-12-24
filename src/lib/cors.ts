@@ -26,6 +26,7 @@ const APPS_PROPIAS = [
   'https://administracion-golden.vercel.app',
   'https://gerencia-golden.vercel.app',
   'https://cobranzasgolden.vercel.app',
+  'https://contabilidad-golden.vercel.app',
   'https://golden-legal.vercel.app',
   // App de Susan (asesora inmobiliaria), se queda en su dominio de Vercel (2026-12-05).
   'https://app-susan.vercel.app',
