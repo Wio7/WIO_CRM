@@ -70,6 +70,7 @@ export interface Destino {
 
 const GOLDEN_VENTAS_URL = "https://golden.wiocompany.com";
 const GOLDEN_LEGAL_URL = "https://golden-legal.vercel.app";
+const GOLDEN_CONTABILIDAD_URL = "https://contabilidad-golden.vercel.app";
 const VITA_LIFE_URL = "https://vita-life-amber.vercel.app";
 
 const esGolden = (c: CuentaDestino) => /golden/i.test(c.name) || /golden/i.test(c.brand_name ?? "");
@@ -129,7 +130,7 @@ export function destinoDeArea(area: AreaKey, cuenta: CuentaDestino, origen?: str
         ...base,
         erpHref: "/payment-plans",
         estado: estadoDe("/payment-plans"),
-        app: app ? interna(cajaMenuLabel(cuenta.name, cuenta.brand_name), app.ruta, origen) : null,
+        app: golden ? { nombre: "Golden Contabilidad", url: GOLDEN_CONTABILIDAD_URL } : app ? interna(cajaMenuLabel(cuenta.name, cuenta.brand_name), app.ruta, origen) : null,
       };
     }
     case "administracion": {

@@ -53,10 +53,10 @@ describe("destinoDeArea", () => {
     expect(destinoDeArea("cobranzas", { ...otra, disabled_modules: ["/payment-plans"] }, ORIGEN).estado).toBe("apagada");
   });
 
-  it("contabilidad: ERP en cuotas y app Caja con nombre por cuenta", () => {
+  it("contabilidad: Golden tiene app propia; las demás cuentas, Caja", () => {
     expect(destinoDeArea("contabilidad", golden, ORIGEN)).toMatchObject({
       erpHref: "/payment-plans",
-      app: { nombre: "Golden Caja", url: `${ORIGEN}/caja` },
+      app: { nombre: "Golden Contabilidad", url: "https://contabilidad-golden.vercel.app" },
     });
     expect(destinoDeArea("contabilidad", otra, ORIGEN).app?.nombre).toBe("Caja chica");
   });
