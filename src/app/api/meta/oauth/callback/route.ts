@@ -8,17 +8,27 @@ import { origenPermitido } from '@/lib/cors';
 import { supabaseAdmin } from '@/lib/flows/admin-client';
 import { encrypt } from '@/lib/whatsapp/encryption';
 import {
+  buscarPaginas,
   exchangeCodeForToken,
   exchangeForLongLivedToken,
   expiryFromNow,
   fetchMe,
   instagramDePagina,
-  listPages,
   scopesDelLogin,
   subscribePageToApp,
+  type MotivoSinPaginas,
   verifyState,
   verifyStateCompleto,
 } from '@/lib/meta-leads/oauth';
+
+const AVISO_SIN_PAGINAS: Record<MotivoSinPaginas, string> = {
+  sin_permiso:
+    'Facebook conectó, pero no se dio permiso para ver páginas. Vuelve a sincronizar y acepta todos los permisos.',
+  sin_acceso:
+    'Facebook conectó, pero Meta no dio acceso a la página elegida. Revisa que tu perfil tenga control total de esa página y vuelve a sincronizar.',
+  sin_lista:
+    'Facebook conectó, pero Meta no entregó ninguna página. Vuelve a sincronizar y, cuando Facebook lo pregunte, elige la página por su nombre.',
+};
 
 /** "https://broker.wiocompany.com/#/conectar" + meta=ok → "…/#/conectar?meta=ok". */
 export function volverConResultado(volver: string, resultado: Record<string, string>): string {
@@ -138,7 +148,8 @@ export async function GET(request: Request) {
     const shortLived = await exchangeCodeForToken(code, redirectUri);
     const longLived = await exchangeForLongLivedToken(shortLived.access_token);
     const me = await fetchMe(longLived.access_token);
-    const pages = await listPages(longLived.access_token);
+    const { paginas: pages, motivo } = await buscarPaginas(longLived.access_token);
+    const aviso = motivo ? AVISO_SIN_PAGINAS[motivo] : null;
 
     const { error: connErr } = await supabase.from('meta_connections').upsert(
       {
@@ -150,7 +161,7 @@ export async function GET(request: Request) {
         token_expires_at: expiryFromNow(longLived.expires_in),
         scopes: scopesDelLogin(),
         connected_at: new Date().toISOString(),
-        last_error: null,
+        last_error: aviso,
       },
       { onConflict: 'account_id' },
     );
@@ -182,6 +193,7 @@ export async function GET(request: Request) {
     }
 
     if (desdeApp) {
+      if (aviso) return fail(aviso);
       const propias = pages.filter((p) => !claimed.includes(p.name || p.id));
       await activarPaginas(supabase, accountId, propias);
       return NextResponse.redirect(
@@ -194,6 +206,7 @@ export async function GET(request: Request) {
     }
 
     const params = new URLSearchParams({ connected: '1', pages: String(pages.length) });
+    if (aviso) params.set('warning', aviso);
     if (claimed.length > 0) {
       params.set(
         'warning',

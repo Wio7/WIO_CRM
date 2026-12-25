@@ -146,11 +146,9 @@ export function MetaLeadsConfig() {
     if (error) toast.error(error);
     else if (connected) {
       const count = searchParams.get('pages');
-      toast.success(
-        count && count !== '0'
-          ? `Facebook conectado — ${count} página(s) encontrada(s)`
-          : 'Facebook conectado',
-      );
+      if (count !== '0') {
+        toast.success(count ? `Facebook conectado — ${count} página(s) encontrada(s)` : 'Facebook conectado');
+      }
     }
     if (warning) toast.warning(warning);
   }, [searchParams]);
@@ -336,13 +334,19 @@ export function MetaLeadsConfig() {
                     </p>
                   )}
                 </div>
-                <div className="flex shrink-0 gap-2">
+                <div className="flex flex-wrap gap-2">
                   <a
-                    href="/api/meta/oauth/start"
+                    href="/api/meta/oauth/start?solo=mensajes"
                     className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border px-3 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
                   >
                     <RefreshCw className="h-3.5 w-3.5" />
                     Volver a sincronizar
+                  </a>
+                  <a
+                    href="/api/meta/oauth/start"
+                    className="inline-flex h-8 items-center rounded-md border border-border px-3 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                  >
+                    Sincronizar con formularios
                   </a>
                   <Button
                     variant="outline"
@@ -362,9 +366,10 @@ export function MetaLeadsConfig() {
               </div>
 
               {oauth.pages.length === 0 ? (
-                <p className="text-sm text-muted-foreground">
-                  No encontramos páginas de Facebook en esta cuenta. Asegúrate de
-                  administrar al menos una página y vuelve a sincronizar.
+                <p className="flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-foreground">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" />
+                  {oauth.connection?.last_error ??
+                    'No encontramos páginas de Facebook en esta cuenta. Asegúrate de administrar al menos una página y vuelve a sincronizar.'}
                 </p>
               ) : (
                 <div className="divide-y divide-border rounded-lg border border-border">
