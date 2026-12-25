@@ -174,6 +174,57 @@ describe('borrar desde la bandeja', () => {
   })
 })
 
+describe('varias páginas en una cuenta', () => {
+  const dos = () => {
+    const d = datos()
+    d.meta_pages = [
+      { account_id: 'cuenta', page_id: 'PAG', instagram_id: 'IG', page_access_token: 'tok-1', is_active: true },
+      { account_id: 'cuenta', page_id: 'PAG2', instagram_id: 'IG2', page_access_token: 'tok-2', is_active: true },
+    ]
+    return d
+  }
+  const urls = () => {
+    const lista: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => (lista.push(url), { ok: true, status: 200, json: async () => ({ message_id: 'mid-x' }) })))
+    return lista
+  }
+  afterEach(() => vi.unstubAllGlobals())
+
+  it.each(['instagram', 'messenger'] as const)('%s: contesta desde la página que recibió el mensaje', async (canal) => {
+    const lista = urls()
+    await enviarPorMeta(baseFalsa(dos()).db, { accountId: 'cuenta', canal, destinatarioId: 'ANA', texto: 'Hola', paginaId: 'PAG2' })
+    expect(lista).toHaveLength(1)
+    expect(lista[0]).toContain('/PAG2/messages?access_token=tok-2')
+  })
+  it('si esa página se desconectó, lo dice y no contesta desde otra', async () => {
+    const lista = urls()
+    const d = dos()
+    d.meta_pages[1].is_active = false
+    await expect(enviarPorMeta(baseFalsa(d).db, { accountId: 'cuenta', canal: 'messenger', destinatarioId: 'ANA', texto: 'Hola', paginaId: 'PAG2' })).rejects.toThrow(/página por la que escribió/)
+    expect(lista).toHaveLength(0)
+  })
+  it('un hilo antiguo, sin página anotada, sigue saliendo como hasta hoy', async () => {
+    const lista = urls()
+    await enviarPorMeta(baseFalsa(dos()).db, { accountId: 'cuenta', canal: 'messenger', destinatarioId: 'ANA', texto: 'Hola', paginaId: null })
+    expect(lista[0]).toContain('/PAG/messages')
+  })
+  it.each([['page', 'PAG2'], ['instagram', 'IG2']])('al entrar un mensaje (%s) anota su página, antes de que conteste la IA', async (object, id) => {
+    const { db, tablas } = baseFalsa(dos())
+    let alContestar: unknown
+    mocks.ia.mockImplementation(async () => { alContestar = tablas.conversations[0].meta_page_id })
+    await entregar(db, { object, entry: [{ id, messaging: [{ sender: { id: 'ANA' }, recipient: { id }, timestamp: AHORA, message: { mid: 'mid-9', text: 'Hola' } }] }] })
+    expect(tablas.conversations[0].meta_page_id).toBe('PAG2')
+    expect(alContestar).toBe('PAG2')
+  })
+  it('si el negocio escribe primero, el hilo nuevo también queda con su página', async () => {
+    const d = dos()
+    d.conversations = []
+    const { db, tablas } = baseFalsa(d)
+    await entregar(db, { object: 'page', entry: [{ id: 'PAG2', messaging: [{ sender: { id: 'PAG2' }, recipient: { id: 'ANA' }, timestamp: AHORA, message: { mid: 'eco-9', text: 'Hola', is_echo: true } }] }] })
+    expect(tablas.conversations[0].meta_page_id).toBe('PAG2')
+  })
+})
+
 describe('enviar fotos', () => {
   const conToken = () => {
     const d = datos()

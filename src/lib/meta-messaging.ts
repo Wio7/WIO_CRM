@@ -108,6 +108,15 @@ async function nombreEnMeta(canal: CanalMeta, id: string, token: string): Promis
 
 const TIPO_ADJUNTO: Record<string, string> = { image: "image", video: "video", audio: "audio", file: "document" };
 
+/**
+ * Anota la página que recibió el mensaje: por ella se contesta (130). Va
+ * aparte: sin la 130 la columna no existe y no debe tumbar lo demás.
+ */
+async function anotarPagina(db: SupabaseClient, conversationId: string, pageId: string): Promise<void> {
+  const { error } = await db.from("conversations").update({ meta_page_id: pageId }).eq("id", conversationId);
+  if (error) console.warn("[meta messaging] could not save the page of the conversation:", error.message);
+}
+
 const esperar = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /**
@@ -171,7 +180,7 @@ export async function procesarEventoMeta(db: SupabaseClient, ev: EventoMensaje, 
   if (!contacto) return;
 
   if (ev.tipo === "eco") {
-    return guardarEco(db, ev, { accountId: pagina.account_id, userId: cuenta.owner_user_id, contactId: contacto.id });
+    return guardarEco(db, ev, { accountId: pagina.account_id, userId: cuenta.owner_user_id, contactId: contacto.id, pageId: pagina.page_id });
   }
 
   let { data: conv } = await db
@@ -195,6 +204,7 @@ export async function procesarEventoMeta(db: SupabaseClient, ev: EventoMensaje, 
     conv = nueva;
   }
   if (!conv) return;
+  await anotarPagina(db, conv.id, pagina.page_id);
 
   const tipo = ev.adjunto ? TIPO_ADJUNTO[ev.adjunto.tipo] ?? "document" : "text";
   await insertarMensaje(db, {
@@ -251,7 +261,7 @@ export async function procesarEventoMeta(db: SupabaseClient, ev: EventoMensaje, 
 async function guardarEco(
   db: SupabaseClient,
   ev: EventoMensaje,
-  de: { accountId: string; userId: string; contactId: string },
+  de: { accountId: string; userId: string; contactId: string; pageId: string },
 ): Promise<void> {
   const { data: previa } = await db
     .from("conversations")
@@ -273,6 +283,7 @@ async function guardarEco(
       return;
     }
     conv = data as { id: string; last_message_at: string | null };
+    await anotarPagina(db, conv.id, de.pageId);
   }
 
   // Sin `app_id` no se sabe quién lo mandó. Un adjunto con texto sale del CRM
@@ -406,6 +417,8 @@ export async function enviarPorMeta(
     destinatarioId: string;
     texto?: string | null;
     adjunto?: { tipo: string; url: string } | null;
+    /** Página que recibió el mensaje (`conversations.meta_page_id`). Vacía en hilos anteriores a la 130. */
+    paginaId?: string | null;
   },
 ): Promise<string> {
   const { data: paginas } = await db
@@ -413,7 +426,9 @@ export async function enviarPorMeta(
     .select("page_id, page_access_token, instagram_id, is_active")
     .eq("account_id", args.accountId)
     .eq("is_active", true);
-  const pagina = (paginas ?? []).find((p) => (args.canal === "instagram" ? p.instagram_id : true) && p.page_access_token);
+  const listas = (paginas ?? []).filter((p) => (args.canal === "instagram" ? p.instagram_id : true) && p.page_access_token);
+  const pagina = args.paginaId ? listas.find((p) => p.page_id === args.paginaId) : listas[0];
+  if (!pagina && listas.length) throw new Error("La página por la que escribió este cliente ya no está conectada. Vuelve a activarla en Ajustes.");
   if (!pagina?.page_access_token) throw new Error(`${args.canal === "messenger" ? "Messenger" : "Instagram"} no está conectado.`);
   const token = decrypt(pagina.page_access_token as string);
 
