@@ -7,58 +7,8 @@ vi.mock('@/lib/push/send', () => ({ notifyConversation: mocks.aviso }))
 vi.mock('@/lib/whatsapp/encryption', () => ({ decrypt: (s: string) => s }))
 
 import { MENSAJE_BORRADO } from './channels'
-import { eventosDeMensajes, procesarEventoMeta } from './meta-messaging'
-
-type Fila = Record<string, unknown>
-type Tablas = Record<string, Fila[]>
-
-/** Base en memoria con lo justo de supabase-js que usa este módulo. */
-function baseFalsa(tablas: Tablas) {
-  let n = 0
-  const consulta = (tabla: string) => {
-    const filtros: ((f: Fila) => boolean)[] = []
-    let orden: { col: string; asc: boolean } | null = null
-    let tope = Infinity
-    let cambios: Fila | null = null
-    let nueva: Fila | null = null
-    const correr = () => {
-      const filas = (tablas[tabla] ??= [])
-      if (nueva) {
-        const fila = { id: `${tabla}-${++n}`, ...nueva }
-        filas.push(fila)
-        return [fila]
-      }
-      let r = filas.filter((f) => filtros.every((p) => p(f)))
-      if (cambios) r.forEach((f) => Object.assign(f, cambios))
-      if (orden) {
-        const { col, asc } = orden
-        r = [...r].sort((a, b) => String(a[col] ?? '').localeCompare(String(b[col] ?? '')) * (asc ? 1 : -1))
-      }
-      return r.slice(0, tope)
-    }
-    const q = {
-      select: () => q,
-      insert: (f: Fila) => ((nueva = f), q),
-      update: (c: Fila) => ((cambios = c), q),
-      eq: (c: string, v: unknown) => (filtros.push((f) => f[c] === v), q),
-      neq: (c: string, v: unknown) => (filtros.push((f) => f[c] !== v), q),
-      is: (c: string, v: unknown) => (filtros.push((f) => (f[c] ?? null) === v), q),
-      gte: (c: string, v: string) => (filtros.push((f) => String(f[c]) >= v), q),
-      order: (col: string, o?: { ascending?: boolean }) => ((orden = { col, asc: o?.ascending !== false }), q),
-      limit: (k: number) => ((tope = k), q),
-      maybeSingle: async () => ({ data: correr()[0] ?? null, error: null }),
-      single: async () => ({ data: correr()[0] ?? null, error: null }),
-      then: (ok: (r: { data: Fila[]; error: null }) => unknown) => Promise.resolve({ data: correr(), error: null }).then(ok),
-    }
-    return q
-  }
-  const rpc = vi.fn(async (_: string, a: { p_account: string; p_user: string; p_contact: string }) => {
-    const c = { id: 'conv-nueva', account_id: a.p_account, user_id: a.p_user, contact_id: a.p_contact, unread_count: 0 }
-    ;(tablas.conversations ??= []).push(c)
-    return { data: c, error: null }
-  })
-  return { db: { from: consulta, rpc } as unknown as SupabaseClient, rpc, tablas }
-}
+import { borrarDelCrm, enviarPorMeta, eventosDeMensajes, procesarEventoMeta } from './meta-messaging'
+import { baseFalsa, type Fila, type Tablas } from './pruebas/base-falsa'
 
 const AHORA = Date.parse('2026-12-24T15:00:00Z')
 const iso = (ms: number) => new Date(ms).toISOString()
@@ -196,5 +146,68 @@ describe('mensajes del cliente', () => {
     expect(tablas.messages.at(-1)).toMatchObject({ sender_type: 'customer', content_text: '¿Precio?', channel: 'instagram' })
     expect(tablas.conversations[0].unread_count).toBe(3)
     expect(mocks.ia).toHaveBeenCalledOnce()
+  })
+})
+
+describe('borrar desde la bandeja', () => {
+  it('vacía el mensaje y conserva su id de Meta, para que un reintento no lo reviva', async () => {
+    const { db, tablas } = baseFalsa(datos())
+    expect(await borrarDelCrm(db, 'cuenta', 'm1')).toBe('ok')
+    expect(tablas.messages[0]).toMatchObject({ content_text: MENSAJE_BORRADO, media_url: null, message_id: 'mid-1' })
+    expect(tablas.conversations[0].last_message_text).toBe(MENSAJE_BORRADO)
+  })
+  it('no borra de otra cuenta', async () => {
+    const { db, tablas } = baseFalsa(datos())
+    expect(await borrarDelCrm(db, 'otra', 'm1')).toBe('no_encontrado')
+    expect(tablas.messages[0].content_text).toBe('Hola')
+  })
+  it('no toca WhatsApp', async () => {
+    const d = datos()
+    d.messages[0].channel = 'whatsapp'
+    const { db, tablas } = baseFalsa(d)
+    expect(await borrarDelCrm(db, 'cuenta', 'm1')).toBe('canal')
+    expect(tablas.messages[0].content_text).toBe('Hola')
+  })
+  it('avisa si la base no dejó cambiarlo (solo lectura)', async () => {
+    const { db } = baseFalsa(datos(), { soloLectura: ['messages'] })
+    expect(await borrarDelCrm(db, 'cuenta', 'm1')).toBe('sin_permiso')
+  })
+})
+
+describe('enviar fotos', () => {
+  const conToken = () => {
+    const d = datos()
+    d.meta_pages[0].page_access_token = 'tok'
+    return baseFalsa(d).db
+  }
+  const espiar = (...respuestas: { ok: boolean; cuerpo: unknown }[]) => {
+    const cuerpos: { recipient: unknown; message: unknown }[] = []
+    vi.stubGlobal('fetch', vi.fn(async (_: string, init: { body: string }) => {
+      cuerpos.push(JSON.parse(init.body))
+      const r = respuestas.shift() ?? { ok: true, cuerpo: { message_id: 'mid-x' } }
+      return { ok: r.ok, status: r.ok ? 200 : 400, json: async () => r.cuerpo }
+    }))
+    return cuerpos
+  }
+  afterEach(() => vi.unstubAllGlobals())
+  const foto = { tipo: 'image', url: 'https://x/casa.jpg' }
+
+  it.each(['instagram', 'messenger'] as const)('%s: manda la foto y después su texto', async (canal) => {
+    const cuerpos = espiar()
+    expect(await enviarPorMeta(conToken(), { accountId: 'cuenta', canal, destinatarioId: 'ANA', texto: 'La fachada', adjunto: foto })).toBe('mid-x')
+    expect(cuerpos.map((c) => c.message)).toEqual([
+      { attachment: { type: 'image', payload: { url: 'https://x/casa.jpg' } } },
+      { text: 'La fachada' },
+    ])
+  })
+  it('si Meta rechaza la foto, dice por qué y no manda el texto suelto', async () => {
+    const cuerpos = espiar({ ok: false, cuerpo: { error: { message: 'formato inválido' } } })
+    await expect(enviarPorMeta(conToken(), { accountId: 'cuenta', canal: 'instagram', destinatarioId: 'ANA', texto: 'x', adjunto: foto })).rejects.toThrow('formato inválido')
+    expect(cuerpos).toHaveLength(1)
+  })
+  it('Instagram no acepta WebP: lo dice antes de llamar a Meta', async () => {
+    const cuerpos = espiar()
+    await expect(enviarPorMeta(conToken(), { accountId: 'cuenta', canal: 'instagram', destinatarioId: 'ANA', adjunto: { tipo: 'image', url: 'https://x/casa.webp?v=1' } })).rejects.toThrow(/JPG o PNG/)
+    expect(cuerpos).toHaveLength(0)
   })
 })

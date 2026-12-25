@@ -346,20 +346,51 @@ async function borrarMensaje(db: SupabaseClient, accountId: string, mid: string,
     .maybeSingle();
   if (!conv) return;
 
-  const { error } = await db
+  await vaciarMensaje(db, mensaje.id, conv.id);
+}
+
+/** Quita texto y archivo. La fila se queda: su id de Meta evita que un reintento lo reviva. */
+async function vaciarMensaje(db: SupabaseClient, mensajeId: string, conversationId: string): Promise<boolean> {
+  const { data: cambiados, error } = await db
     .from("messages")
     .update({ content_type: "text", content_text: MENSAJE_BORRADO, media_url: null })
-    .eq("id", mensaje.id);
+    .eq("id", mensajeId)
+    .select("id");
   if (error) throw new Error(`No se pudo borrar el mensaje: ${error.message}`);
+  // Sin permiso, RLS no da error: simplemente no cambia ninguna fila.
+  if (!cambiados?.length) return false;
 
   const { data: ultimo } = await db
     .from("messages")
     .select("id")
-    .eq("conversation_id", conv.id)
+    .eq("conversation_id", conversationId)
     .order("created_at", { ascending: false })
     .limit(1)
     .maybeSingle();
-  if (ultimo?.id === mensaje.id) await actualizarConversacion(db, conv.id, { last_message_text: MENSAJE_BORRADO });
+  if (ultimo?.id === mensajeId) await actualizarConversacion(db, conversationId, { last_message_text: MENSAJE_BORRADO });
+  return true;
+}
+
+export type ResultadoBorrar = "ok" | "no_encontrado" | "canal" | "sin_permiso";
+
+/**
+ * Borra del CRM un mensaje de Messenger o Instagram. Meta no tiene forma de
+ * anularlo en la red: la otra persona lo sigue viendo. `db` es el cliente del
+ * usuario, así que RLS decide qué hilos puede tocar.
+ */
+export async function borrarDelCrm(db: SupabaseClient, accountId: string, messageId: string): Promise<ResultadoBorrar> {
+  const { data: mensaje } = await db.from("messages").select("*").eq("id", messageId).maybeSingle();
+  if (!mensaje) return "no_encontrado";
+  const { data: conv } = await db
+    .from("conversations")
+    .select("*")
+    .eq("id", mensaje.conversation_id)
+    .eq("account_id", accountId)
+    .maybeSingle();
+  if (!conv) return "no_encontrado";
+  const canal = mensaje.channel ?? conv.channel;
+  if (canal !== "messenger" && canal !== "instagram") return "canal";
+  return (await vaciarMensaje(db, mensaje.id, conv.id)) ? "ok" : "sin_permiso";
 }
 
 /**
@@ -386,11 +417,17 @@ export async function enviarPorMeta(
   if (!pagina?.page_access_token) throw new Error(`${args.canal === "messenger" ? "Messenger" : "Instagram"} no está conectado.`);
   const token = decrypt(pagina.page_access_token as string);
 
+  // Instagram solo documenta PNG y JPEG. La bandeja ya convierte al subir;
+  // esto cubre las fotos que mandan la IA y los flujos por su URL.
+  if (args.canal === "instagram" && args.adjunto?.tipo === "image" && /\.webp(?:[?#]|$)/i.test(args.adjunto.url)) {
+    throw new Error("Instagram no acepta fotos WebP: usa JPG o PNG.");
+  }
+
   const mensaje = args.adjunto
     ? {
         attachment: {
           type: args.adjunto.tipo === "image" ? "image" : args.adjunto.tipo === "video" ? "video" : args.adjunto.tipo === "audio" ? "audio" : "file",
-          payload: { url: args.adjunto.url, is_reusable: true },
+          payload: { url: args.adjunto.url },
         },
       }
     : { text: args.texto ?? "" };
@@ -405,11 +442,13 @@ export async function enviarPorMeta(
 
   // Un adjunto con texto sale en dos mensajes: Meta no admite pie de foto.
   if (args.adjunto && args.texto) {
-    await fetch(`${GRAPH}/${pagina.page_id}/messages?access_token=${encodeURIComponent(token)}`, {
+    // La foto ya llegó: si falla el texto, no se da por fallido todo el envío.
+    const pie = await fetch(`${GRAPH}/${pagina.page_id}/messages?access_token=${encodeURIComponent(token)}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ recipient: { id: args.destinatarioId }, messaging_type: "RESPONSE", message: { text: args.texto } }),
-    }).catch(() => {});
+    }).catch(() => null);
+    if (!pie?.ok) console.error("[meta messaging] attachment sent but its text failed:", pie?.status ?? "network");
   }
   return j.message_id ?? "";
 }

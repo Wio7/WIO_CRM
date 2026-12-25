@@ -52,6 +52,7 @@ import { TemplatePicker } from "./template-picker";
 import { buildReplyPreview } from "./reply-quote";
 import { toast } from "sonner";
 import { textoDeDelegacion } from "@/lib/inbox/delegacion";
+import { MENSAJE_BORRADO } from "@/lib/channels";
 
 interface ReplyDraft {
   id: string;
@@ -573,6 +574,32 @@ export function MessageThread({
     [conversation, onNewMessage, onUpdateMessage],
   );
 
+  // Borra del CRM (en la red de la otra persona el mensaje sigue).
+  const handleDelete = useCallback(
+    async (msg: Message): Promise<boolean> => {
+      try {
+        const res = await fetch(`/api/messages/${msg.id}`, { method: "DELETE" });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          toast.error(data?.error || "No se pudo borrar el mensaje.");
+          return false;
+        }
+      } catch {
+        toast.error("Sin conexión: no se borró el mensaje.");
+        return false;
+      }
+      onUpdateMessage(msg.id, { content_type: "text", content_text: MENSAJE_BORRADO, media_url: undefined });
+      // Lo que subió el equipo vive en un bucket público: se borra también.
+      const ruta = msg.media_url?.split(`/object/public/${CHAT_MEDIA_BUCKET}/`)[1];
+      if (ruta && msg.sender_type === "agent") {
+        void deleteAccountMedia(CHAT_MEDIA_BUCKET, decodeURIComponent(ruta)).catch(() => {});
+      }
+      toast.success("Mensaje borrado del CRM");
+      return true;
+    },
+    [onUpdateMessage],
+  );
+
   const handleStatusChange = useCallback(
     async (status: ConversationStatus) => {
       if (!conversation) return;
@@ -1091,6 +1118,13 @@ export function MessageThread({
                         onReact={(emoji) => {
                           if (emoji) void postReaction(msg.id, emoji);
                         }}
+                        onDelete={
+                          (msg.channel === "messenger" || msg.channel === "instagram") &&
+                          !msg.id.startsWith("temp-") &&
+                          msg.content_text !== MENSAJE_BORRADO
+                            ? () => handleDelete(msg)
+                            : undefined
+                        }
                       >
                         <MessageBubble
                           message={msg}

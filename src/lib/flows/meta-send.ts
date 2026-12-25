@@ -250,12 +250,52 @@ export async function engineSendMedia(
 
   const { data: contact, error: contactErr } = await db
     .from('contacts')
-    .select('id, phone, whatsapp_user_id')
+    .select('id, phone, whatsapp_user_id, messenger_psid, instagram_id')
     .eq('id', args.contactId)
     .eq('account_id', args.accountId)
     .maybeSingle()
   if (contactErr || !contact) {
     throw new Error('contact not found for this account')
+  }
+
+  // Messenger o Instagram: el archivo sale por la misma red, como el texto.
+  const { data: conv } = await db
+    .from('conversations')
+    .select('*')
+    .eq('id', args.conversationId)
+    .eq('account_id', args.accountId)
+    .maybeSingle()
+  const canal = canalDe(conv)
+  if (canal === 'messenger' || canal === 'instagram') {
+    const destinatario = idEnRed(contact, canal)
+    if (!destinatario) throw new Error(`contact has no ${canal} id`)
+    const mid = await enviarPorMeta(db, {
+      accountId: args.accountId,
+      canal,
+      destinatarioId: destinatario,
+      texto: args.caption?.trim() || null,
+      adjunto: { tipo: args.kind, url: args.link },
+    })
+    const { error } = await insertarMensaje(db, {
+      conversation_id: args.conversationId,
+      sender_type: 'bot',
+      content_type: args.kind,
+      content_text: args.caption?.trim() || null,
+      media_url: args.link,
+      message_id: mid || null,
+      status: 'sent',
+      channel: canal,
+    }, 'id')
+    if (error) throw new Error(`sent to Meta but DB insert failed: ${error.message}`)
+    await db
+      .from('conversations')
+      .update({
+        last_message_text: args.caption?.trim() || `[${args.kind}]`,
+        last_message_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', args.conversationId)
+    return { whatsapp_message_id: mid }
   }
 
   // Número o id de usuario de WhatsApp si el cliente no dejó número (118).

@@ -304,7 +304,7 @@ export async function dispatchInboundToAiReply(
           accountId,
           conversationId,
           titulo: 'No se pudo enviar un archivo',
-          cuerpo: 'La asistente quiso mandar una foto o video y WhatsApp no lo aceptó. Revisa el chat.',
+          cuerpo: 'La asistente quiso mandar una foto o video y no salió. Revisa el chat.',
         })
       }
     }
