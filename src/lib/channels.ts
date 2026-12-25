@@ -12,6 +12,9 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 export type Canal = "whatsapp" | "app" | "messenger" | "instagram" | "correo";
 
+/** Lo que queda en el hilo cuando alguien anula un mensaje en su red. */
+export const MENSAJE_BORRADO = "🚫 Mensaje borrado";
+
 /** La columna no existe todavía (050 sin aplicar). */
 export function faltaColumnaCanal(error: { code?: string; message?: string } | null): boolean {
   if (!error) return false;

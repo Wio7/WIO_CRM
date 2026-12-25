@@ -1,9 +1,18 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { CornerUpLeft, Copy, SmilePlus } from "lucide-react";
+import { CornerUpLeft, Copy, SmilePlus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import {
   Popover,
   PopoverContent,
@@ -19,6 +28,8 @@ interface MessageActionsProps {
   message: Message;
   onReply: () => void;
   onReact: (emoji: string) => void;
+  /** Borra el mensaje del CRM. Sin esto, el botón no aparece. */
+  onDelete?: () => Promise<boolean>;
   children: ReactNode;
 }
 
@@ -31,6 +42,7 @@ export function MessageActions({
   message,
   onReply,
   onReact,
+  onDelete,
   children,
 }: MessageActionsProps) {
   // Touch devices have no hover. Long-press fires `contextmenu`; we capture
@@ -38,6 +50,16 @@ export function MessageActions({
   // interacts elsewhere.
   const [touchOpen, setTouchOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [confirmando, setConfirmando] = useState(false);
+  const [borrando, setBorrando] = useState(false);
+
+  const handleDelete = async () => {
+    if (!onDelete) return;
+    setBorrando(true);
+    const listo = await onDelete();
+    setBorrando(false);
+    if (listo) setConfirmando(false);
+  };
 
   const isAgent =
     message.sender_type === "agent" || message.sender_type === "bot";
@@ -141,8 +163,42 @@ export function MessageActions({
         >
           <Copy className="h-3.5 w-3.5" />
         </button>
+        {onDelete && (
+          <button
+            type="button"
+            onClick={() => {
+              setConfirmando(true);
+              setTouchOpen(false);
+            }}
+            className="flex h-5 w-5 items-center justify-center rounded-full text-popover-foreground hover:bg-muted hover:text-destructive"
+            aria-label="Borrar mensaje"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+          </button>
+        )}
       </div>
       </div>
+      {onDelete && (
+        <Dialog open={confirmando} onOpenChange={(abierto) => !borrando && setConfirmando(abierto)}>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>¿Borrar este mensaje del CRM?</DialogTitle>
+              <DialogDescription>
+                Se quita su texto y su archivo para todo tu equipo y no se puede recuperar. La otra
+                persona lo seguirá viendo en su chat.
+              </DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              <Button variant="outline" disabled={borrando} onClick={() => setConfirmando(false)}>
+                Cancelar
+              </Button>
+              <Button variant="destructive" disabled={borrando} onClick={() => void handleDelete()}>
+                {borrando ? "Borrando…" : "Borrar"}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
     </div>
   );
 }

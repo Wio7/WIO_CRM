@@ -58,7 +58,13 @@ export const META_OAUTH_SCOPE_LEADS = 'leads_retrieval' as const;
 
 /** Los permisos del login: mensajes siempre, leads solo si se piden. */
 export function scopesDelLogin(conLeads = false): string[] {
-  return conLeads ? [...META_OAUTH_SCOPES, META_OAUTH_SCOPE_LEADS] : [...META_OAUTH_SCOPES];
+  const scopes: string[] = [...META_OAUTH_SCOPES];
+  // Dependencia para páginas que viven en un portafolio de negocio. Apagado
+  // hasta agregar el permiso a la app en Meta: pedir uno que la app no tiene
+  // puede hacer que Meta rechace el login entero.
+  if (process.env.META_PEDIR_BUSINESS_MANAGEMENT === '1') scopes.push('business_management');
+  if (conLeads) scopes.push(META_OAUTH_SCOPE_LEADS);
+  return scopes;
 }
 
 /** State payload lifetime. Long enough to log in, short enough to matter. */
@@ -294,17 +300,18 @@ export async function subscribePageToApp(
       throw new Error(json?.error?.message ?? `Failed to subscribe page: ${res.status}`);
     }
   };
-  // Leads + mensajes de Messenger. Una conexión hecha antes de pedir
+  // Leads + mensajes de Messenger + ecos (lo que el negocio contesta desde
+  // su celular; en Instagram los ecos ya vienen dentro de `messages`). Una conexión hecha antes de pedir
   // `pages_messaging` no puede suscribirse a mensajes: entonces se queda
   // sólo con leads, que es lo que ya funcionaba.
   // Sin `leads_retrieval` (login de las apps, 2026-12-15) Meta rechaza
   // `leadgen`: entonces solo mensajes.
   try {
-    await intentar('leadgen,messages,messaging_postbacks');
+    await intentar('leadgen,messages,messaging_postbacks,message_echoes');
     return { messaging: true };
   } catch {
     try {
-      await intentar('messages,messaging_postbacks');
+      await intentar('messages,messaging_postbacks,message_echoes');
       return { messaging: true };
     } catch {
       await intentar('leadgen');

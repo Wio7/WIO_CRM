@@ -302,13 +302,21 @@ export function MetaLeadsConfig() {
         </CardHeader>
         <CardContent className="space-y-4">
           {!oauth.connected ? (
-            <a
-              href="/api/meta/oauth/start"
-              className="inline-flex h-9 items-center gap-2 rounded-md bg-[#1877F2] px-4 text-sm font-medium text-white transition-colors hover:bg-[#166FE5]"
-            >
-              <FacebookIcon className="h-4 w-4" />
-              Conectar con Facebook
-            </a>
+            <div className="flex flex-wrap gap-2">
+              <a
+                href="/api/meta/oauth/start"
+                className="inline-flex h-9 items-center gap-2 rounded-md bg-[#1877F2] px-4 text-sm font-medium text-white transition-colors hover:bg-[#166FE5]"
+              >
+                <FacebookIcon className="h-4 w-4" />
+                Conectar con Facebook
+              </a>
+              <a
+                href="/api/meta/oauth/start?solo=mensajes"
+                className="inline-flex h-9 items-center rounded-md border border-border px-4 text-sm font-medium text-foreground transition-colors hover:bg-muted"
+              >
+                Solo mensajes (Messenger e Instagram)
+              </a>
+            </div>
           ) : (
             <>
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border p-3">

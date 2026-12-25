@@ -26,8 +26,10 @@ export async function GET(request: Request) {
     }
 
     const redirectUri = `${getBaseUrl(request)}/api/meta/oauth/callback`;
-    // Desde los ajustes del CRM se conectan también los formularios de anuncios.
-    return NextResponse.redirect(buildAuthorizeUrl(accountId, redirectUri, undefined, true));
+    // Desde los ajustes del CRM se conectan también los formularios de anuncios,
+    // salvo con `?solo=mensajes`: sin `leads_retrieval` en la app, Meta rechaza el login.
+    const conLeads = new URL(request.url).searchParams.get('solo') !== 'mensajes';
+    return NextResponse.redirect(buildAuthorizeUrl(accountId, redirectUri, undefined, conLeads));
   } catch (err) {
     return toErrorResponse(err);
   }

@@ -31,6 +31,7 @@ import {
 import { useCan } from "@/hooks/use-can";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
+import { webpAJpeg } from "@/lib/storage/webp-a-jpeg";
 import {
   uploadAccountMedia,
   deleteAccountMedia,
@@ -286,10 +287,12 @@ export function MessageComposer({
       }
       setBusy(true);
       try {
-        const { publicUrl, path } = await uploadAccountMedia(CHAT_MEDIA_BUCKET, file);
+        const listo = kind === "image" ? await webpAJpeg(file) : file;
+        if (listo.size > max) throw new Error("La foto pesa demasiado: usa una más liviana.");
+        const { publicUrl, path } = await uploadAccountMedia(CHAT_MEDIA_BUCKET, listo);
         // Replacing an existing draft? GC the previous object first.
         removeStaged(draftRef.current?.path);
-        setDraft({ kind, mediaUrl: publicUrl, path, filename: file.name, caption: "" });
+        setDraft({ kind, mediaUrl: publicUrl, path, filename: listo.name, caption: "" });
       } catch (err) {
         toast.error(err instanceof Error ? err.message : "Upload failed.");
       } finally {
