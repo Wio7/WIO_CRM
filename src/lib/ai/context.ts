@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { ChatMessage } from './types'
+import { MENSAJE_BORRADO } from '@/lib/channels'
 import { aiContextMessageLimit } from './defaults'
 
 interface DbMessage {
@@ -57,6 +58,7 @@ export async function buildConversationContext(
 
   const rows = ((data ?? []) as DbMessage[]).reverse()
   return rows
+    .filter((m) => m.content_text !== MENSAJE_BORRADO)
     .map((m) => {
       const esTexto = !m.content_type || m.content_type === 'text'
       const content = esTexto ? (m.content_text ?? '').trim() : archivoEnTexto(m)

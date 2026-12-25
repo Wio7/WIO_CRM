@@ -14,7 +14,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { decrypt } from "@/lib/whatsapp/encryption";
-import { insertarMensaje, actualizarConversacion, type Canal } from "@/lib/channels";
+import { insertarMensaje, actualizarConversacion, MENSAJE_BORRADO, type Canal } from "@/lib/channels";
 import { notifyConversation } from "@/lib/push/send";
 import { dispatchInboundToAiReply } from "@/lib/ai/auto-reply";
 
@@ -23,10 +23,13 @@ const GRAPH = "https://graph.facebook.com/v21.0";
 export type CanalMeta = Extract<Canal, "messenger" | "instagram">;
 
 export interface EventoMensaje {
+  /** entrante: escribe el cliente · eco: contestó el negocio fuera del CRM · borrado: alguien lo anuló. */
+  tipo: "entrante" | "eco" | "borrado";
   canal: CanalMeta;
   /** Página (Messenger) o cuenta de Instagram que recibió el mensaje. */
   destinoId: string;
-  remitenteId: string;
+  /** La persona del otro lado, escriba ella o el negocio. */
+  clienteId: string;
   mid: string;
   texto: string | null;
   adjunto: { tipo: string; url: string } | null;
@@ -54,15 +57,24 @@ export function eventosDeMensajes(body: {
         sender?: { id?: string };
         recipient?: { id?: string };
         timestamp?: number;
-        message?: { mid?: string; text?: string; is_echo?: boolean; attachments?: { type?: string; payload?: { url?: string } }[] };
+        message?: { mid?: string; text?: string; is_echo?: boolean; is_deleted?: boolean; app_id?: string | number; attachments?: { type?: string; payload?: { url?: string } }[] };
       };
-      // Los "echo" son nuestras propias respuestas que Meta nos devuelve.
-      if (!ev.message || ev.message.is_echo || !ev.sender?.id || !ev.message.mid) continue;
+      if (!ev.message?.mid || !ev.sender?.id) continue;
+      const destinoId = entry.id ?? (ev.message.is_echo ? ev.sender.id : ev.recipient?.id) ?? "";
+      // En un eco escribe el negocio: el cliente es el id que no es el suyo.
+      const clienteId = ev.message.is_echo
+        ? [ev.recipient?.id, ev.sender.id].find((id) => id && id !== destinoId)
+        : ev.sender.id;
+      if (!clienteId) continue;
+      const tipo = ev.message.is_deleted ? "borrado" : ev.message.is_echo ? "eco" : "entrante";
+      // Lo que mandó el propio CRM ya se guardó al enviarlo.
+      if (tipo === "eco" && ev.message.app_id && String(ev.message.app_id) === process.env.META_APP_ID) continue;
       const a = ev.message.attachments?.[0];
       out.push({
+        tipo,
         canal,
-        destinoId: entry.id ?? ev.recipient?.id ?? "",
-        remitenteId: ev.sender.id,
+        destinoId,
+        clienteId,
         mid: ev.message.mid,
         texto: ev.message.text ?? null,
         adjunto: a?.payload?.url ? { tipo: a.type ?? "file", url: a.payload.url } : null,
@@ -96,8 +108,13 @@ async function nombreEnMeta(canal: CanalMeta, id: string, token: string): Promis
 
 const TIPO_ADJUNTO: Record<string, string> = { image: "image", video: "video", audio: "audio", file: "document" };
 
-/** Guarda un mensaje entrante de Messenger o Instagram en su conversación. */
-export async function recibirMensajeMeta(db: SupabaseClient, ev: EventoMensaje): Promise<void> {
+const esperar = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Atiende un evento del webhook. `esperaMs` es lo que se espera a que el CRM
+ * termine de guardar algo que Meta avisa casi al mismo tiempo.
+ */
+export async function procesarEventoMeta(db: SupabaseClient, ev: EventoMensaje, esperaMs = 4000): Promise<void> {
   const pagina = await paginaDe(db, ev.canal, ev.destinoId);
   if (!pagina || !pagina.is_active) {
     console.info(`[meta messaging] ${ev.canal} ${ev.destinoId} no está conectada o está pausada`);
@@ -108,6 +125,11 @@ export async function recibirMensajeMeta(db: SupabaseClient, ev: EventoMensaje):
   const { data: cuenta } = await db.from("accounts").select("owner_user_id").eq("id", pagina.account_id).maybeSingle();
   if (!cuenta?.owner_user_id) return;
 
+  if (ev.tipo === "borrado") return borrarMensaje(db, pagina.account_id, ev.mid, esperaMs);
+  // El eco de un envío del CRM puede llegar antes de que el CRM lo guarde. Si
+  // entrara primero, la base descartaría el original (079) y el envío fallaría.
+  if (ev.tipo === "eco") await esperar(esperaMs);
+
   // El mismo mensaje puede llegar dos veces (reintentos de Meta).
   const { data: repetido } = await db.from("messages").select("id").eq("message_id", ev.mid).limit(1);
   if (repetido?.length) return;
@@ -117,11 +139,11 @@ export async function recibirMensajeMeta(db: SupabaseClient, ev: EventoMensaje):
     .from("contacts")
     .select("id, name")
     .eq("account_id", pagina.account_id)
-    .eq(columna, ev.remitenteId)
+    .eq(columna, ev.clienteId)
     .maybeSingle();
 
   if (!contacto) {
-    const nombre = (token && (await nombreEnMeta(ev.canal, ev.remitenteId, token))) || (ev.canal === "messenger" ? "Cliente de Messenger" : "Cliente de Instagram");
+    const nombre = (token && (await nombreEnMeta(ev.canal, ev.clienteId, token))) || (ev.canal === "messenger" ? "Cliente de Messenger" : "Cliente de Instagram");
     const { data: nuevo, error } = await db
       .from("contacts")
       .insert({
@@ -129,14 +151,14 @@ export async function recibirMensajeMeta(db: SupabaseClient, ev: EventoMensaje):
         user_id: cuenta.owner_user_id,
         phone: "",
         name: nombre,
-        [columna]: ev.remitenteId,
+        [columna]: ev.clienteId,
         lead_source: ev.canal === "messenger" ? "facebook" : "instagram",
       })
       .select("id, name")
       .single();
     if (error) {
       // Carrera con otra entrega: el índice único ya lo tiene.
-      const { data: otra } = await db.from("contacts").select("id, name").eq("account_id", pagina.account_id).eq(columna, ev.remitenteId).maybeSingle();
+      const { data: otra } = await db.from("contacts").select("id, name").eq("account_id", pagina.account_id).eq(columna, ev.clienteId).maybeSingle();
       if (!otra) {
         console.error("[meta messaging] could not create contact:", error.message);
         return;
@@ -147,6 +169,10 @@ export async function recibirMensajeMeta(db: SupabaseClient, ev: EventoMensaje):
     }
   }
   if (!contacto) return;
+
+  if (ev.tipo === "eco") {
+    return guardarEco(db, ev, { accountId: pagina.account_id, userId: cuenta.owner_user_id, contactId: contacto.id });
+  }
 
   let { data: conv } = await db
     .from("conversations")
@@ -215,6 +241,125 @@ export async function recibirMensajeMeta(db: SupabaseClient, ev: EventoMensaje):
     contactId: contacto.id,
     configOwnerUserId: cuenta.owner_user_id,
   });
+}
+
+/**
+ * Lo que el negocio contestó desde Instagram, Messenger o Business Suite. Entra
+ * en silencio, como los ecos de WhatsApp: sin no leídos, avisos ni IA. Al
+ * quedar como mensaje del equipo, la IA ve que hay una persona atendiendo.
+ */
+async function guardarEco(
+  db: SupabaseClient,
+  ev: EventoMensaje,
+  de: { accountId: string; userId: string; contactId: string },
+): Promise<void> {
+  const { data: previa } = await db
+    .from("conversations")
+    .select("id, last_message_at")
+    .eq("account_id", de.accountId)
+    .eq("contact_id", de.contactId)
+    .order("updated_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  let conv = previa as { id: string; last_message_at: string | null } | null;
+  if (!conv) {
+    const { data, error } = await db.rpc("coexistence_conversation", {
+      p_account: de.accountId,
+      p_user: de.userId,
+      p_contact: de.contactId,
+    });
+    if (error || !data) {
+      console.error("[meta messaging] could not open echo conversation:", error?.message);
+      return;
+    }
+    conv = data as { id: string; last_message_at: string | null };
+  }
+
+  // Sin `app_id` no se sabe quién lo mandó. Un adjunto con texto sale del CRM
+  // en dos mensajes y solo se guarda el id del primero: se reconoce por el texto.
+  if (ev.texto) {
+    const { data: propio } = await db
+      .from("messages")
+      .select("id")
+      .eq("conversation_id", conv.id)
+      .neq("sender_type", "customer")
+      .is("source", null)
+      .eq("content_text", ev.texto)
+      .gte("created_at", new Date(ev.cuando - 2 * 60_000).toISOString())
+      .limit(1);
+    if (propio?.length) return;
+  }
+
+  const tipo = ev.adjunto ? TIPO_ADJUNTO[ev.adjunto.tipo] ?? "document" : "text";
+  const cuando = new Date(ev.cuando).toISOString();
+  const texto = ev.texto ?? (ev.adjunto ? null : "[Mensaje no compatible]");
+  const { error } = await insertarMensaje(db, {
+    conversation_id: conv.id,
+    sender_type: "agent",
+    content_type: tipo,
+    content_text: texto,
+    media_url: ev.adjunto?.url ?? null,
+    message_id: ev.mid,
+    status: "sent",
+    created_at: cuando,
+    channel: ev.canal,
+    source: "phone_app",
+  }, "id");
+  if (error) {
+    console.error("[meta messaging] could not save echo:", error.message);
+    return;
+  }
+
+  // Un eco atrasado no pisa algo más nuevo.
+  if (conv.last_message_at && Date.parse(conv.last_message_at) > ev.cuando) return;
+  await actualizarConversacion(
+    db,
+    conv.id,
+    {
+      last_message_text: texto || (tipo === "image" ? "📷 Foto" : "📎 Adjunto"),
+      last_message_at: cuando,
+      updated_at: new Date().toISOString(),
+    },
+    // El canal de un hilo que ya existe lo decide el cliente, no el eco.
+    previa ? undefined : ev.canal,
+  );
+}
+
+/** Alguien anuló un mensaje: se borra su contenido y queda solo la constancia. */
+async function borrarMensaje(db: SupabaseClient, accountId: string, mid: string, esperaMs: number): Promise<void> {
+  const buscar = async () => {
+    const { data } = await db.from("messages").select("id, conversation_id").eq("message_id", mid).limit(1).maybeSingle();
+    return data as { id: string; conversation_id: string } | null;
+  };
+  let mensaje = await buscar();
+  if (!mensaje) {
+    await esperar(esperaMs);
+    mensaje = await buscar();
+  }
+  if (!mensaje) return;
+
+  const { data: conv } = await db
+    .from("conversations")
+    .select("id")
+    .eq("id", mensaje.conversation_id)
+    .eq("account_id", accountId)
+    .maybeSingle();
+  if (!conv) return;
+
+  const { error } = await db
+    .from("messages")
+    .update({ content_type: "text", content_text: MENSAJE_BORRADO, media_url: null })
+    .eq("id", mensaje.id);
+  if (error) throw new Error(`No se pudo borrar el mensaje: ${error.message}`);
+
+  const { data: ultimo } = await db
+    .from("messages")
+    .select("id")
+    .eq("conversation_id", conv.id)
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (ultimo?.id === mensaje.id) await actualizarConversacion(db, conv.id, { last_message_text: MENSAJE_BORRADO });
 }
 
 /**

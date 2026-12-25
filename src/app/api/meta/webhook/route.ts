@@ -28,7 +28,10 @@ import {
   processLeadgenValues,
   type LeadgenValue,
 } from '@/lib/meta-leads/process-lead';
-import { eventosDeMensajes, recibirMensajeMeta } from '@/lib/meta-messaging';
+import { eventosDeMensajes, procesarEventoMeta } from '@/lib/meta-messaging';
+
+// Igual que el webhook de WhatsApp: la IA y la espera de los ecos corren en `after()`.
+export const maxDuration = 60;
 
 // ------------------------------------------------------------
 // GET — subscription verification.
@@ -90,7 +93,7 @@ export async function POST(request: Request) {
     after(async () => {
       const db = supabaseAdmin();
       for (const ev of mensajes) {
-        await recibirMensajeMeta(db, ev).catch((err) =>
+        await procesarEventoMeta(db, ev).catch((err) =>
           console.error('[meta webhook] message failed:', err),
         );
       }
