@@ -313,6 +313,7 @@ export async function sendMessageToConversation(
         destinatarioId: destinatario,
         texto: contentText ?? null,
         adjunto: mediaUrl ? { tipo: messageType, url: mediaUrl } : null,
+        paginaId: conversation.meta_page_id,
       });
     } catch (err) {
       throw new SendMessageError('meta_error', `Meta API error: ${err instanceof Error ? err.message : 'error'}`, 502);

@@ -88,6 +88,7 @@ export async function engineSendText(
       canal: canalConv,
       destinatarioId: destinatario,
       texto: args.text,
+      paginaId: conv?.meta_page_id,
     })
     await insertarMensaje(db, {
       conversation_id: args.conversationId,
@@ -275,6 +276,7 @@ export async function engineSendMedia(
       destinatarioId: destinatario,
       texto: args.caption?.trim() || null,
       adjunto: { tipo: args.kind, url: args.link },
+      paginaId: conv?.meta_page_id,
     })
     const { error } = await insertarMensaje(db, {
       conversation_id: args.conversationId,
