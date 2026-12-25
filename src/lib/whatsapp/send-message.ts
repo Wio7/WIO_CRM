@@ -305,9 +305,22 @@ export async function sendMessageToConversation(
     if (!destinatario) {
       throw new SendMessageError('bad_request', `Este contacto no tiene id de ${canal}.`, 400);
     }
+    // Las páginas conectadas solo las leen los administradores (037), y un
+    // asesor también contesta: las lee el servidor. Antes, la base confirma
+    // con la sesión de quien escribe que puede escribir en este hilo (sin
+    // permiso, RLS no da error: no cambia ninguna fila).
+    const { data: permitido } = await db
+      .from('conversations')
+      .update({ updated_at: new Date().toISOString() })
+      .eq('id', conversationId)
+      .eq('account_id', accountId)
+      .select('id');
+    if (!permitido?.length) {
+      throw new SendMessageError('forbidden', 'No tienes permiso para responder en este chat.', 403);
+    }
     let mid: string;
     try {
-      mid = await enviarPorMeta(db, {
+      mid = await enviarPorMeta(supabaseAdmin(), {
         accountId,
         canal,
         destinatarioId: destinatario,
