@@ -273,6 +273,57 @@ export async function listPages(userToken: string): Promise<MetaPageSummary[]> {
   return data.data ?? [];
 }
 
+/** Por qué no quedó ninguna página. */
+export type MotivoSinPaginas = 'sin_permiso' | 'sin_acceso' | 'sin_lista';
+
+/** Las páginas que la persona eligió al autorizar, según Meta. */
+async function idsAutorizados(userToken: string): Promise<{ conPermiso: boolean; ids: string[] }> {
+  const { data } = await graphGet<{
+    data?: { granular_scopes?: { scope?: string; target_ids?: (string | number)[] }[] };
+  }>('debug_token', { input_token: userToken, access_token: `${appId()}|${appSecret()}` });
+  // Los `instagram_*` traen ids de Instagram, no de páginas.
+  const dePagina = (data?.granular_scopes ?? []).filter((s) => s.scope?.startsWith('pages_'));
+  const ids = dePagina.flatMap((s) => s.target_ids ?? []).map(String).filter((id) => /^\d+$/.test(id));
+  return { conPermiso: dePagina.some((s) => s.scope === 'pages_show_list'), ids: [...new Set(ids)] };
+}
+
+/**
+ * Las páginas de la persona. `me/accounts` puede llegar vacío aunque se haya
+ * autorizado una (pasa con páginas de un portafolio de negocio): entonces se
+ * abre cada página autorizada por su id. Meta solo da el token de la página a
+ * quien tiene un rol en ella, así que esto no abre nada que no sea suyo.
+ */
+export async function buscarPaginas(
+  userToken: string,
+): Promise<{ paginas: MetaPageSummary[]; motivo: MotivoSinPaginas | null }> {
+  const listadas = await listPages(userToken);
+  if (listadas.length > 0) return { paginas: listadas, motivo: null };
+
+  const porque = (err: unknown) => (err instanceof Error ? err.message : 'error desconocido');
+  let autorizado: Awaited<ReturnType<typeof idsAutorizados>>;
+  try {
+    autorizado = await idsAutorizados(userToken);
+  } catch (err) {
+    console.warn('[meta oauth] me/accounts vacío y no se pudo leer lo autorizado:', porque(err));
+    return { paginas: [], motivo: 'sin_lista' };
+  }
+
+  const paginas: MetaPageSummary[] = [];
+  for (const id of autorizado.ids) {
+    try {
+      const p = await graphGet<Partial<MetaPageSummary>>(id, { fields: 'id,name,access_token', access_token: userToken });
+      if (p.access_token) paginas.push({ id: p.id ?? id, name: p.name ?? id, access_token: p.access_token });
+      else console.warn(`[meta oauth] página ${id}: Meta no dio acceso`);
+    } catch (err) {
+      console.warn(`[meta oauth] página ${id}:`, porque(err));
+    }
+  }
+  console.warn(`[meta oauth] me/accounts vacío: ${autorizado.ids.length} autorizada(s), ${paginas.length} abierta(s)`);
+  if (paginas.length > 0) return { paginas, motivo: null };
+  if (!autorizado.conPermiso) return { paginas, motivo: 'sin_permiso' };
+  return { paginas, motivo: autorizado.ids.length > 0 ? 'sin_acceso' : 'sin_lista' };
+}
+
 /**
  * Subscribe a Page to our app's `leadgen` webhook field. Until this runs,
  * Meta delivers nothing for the page no matter what the app-level
