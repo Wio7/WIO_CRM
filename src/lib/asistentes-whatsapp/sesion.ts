@@ -18,13 +18,22 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { supabaseAdmin } from "@/lib/flows/admin-client";
 
 const MARGEN_MS = 5 * 60 * 1000;
-const sesiones = new Map<string, { db: SupabaseClient; vence: number }>();
+const sesiones = new Map<string, { db: SupabaseClient; token: string; vence: number }>();
 
 const opciones = { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } };
 
 export async function clienteDeLaPersona(userId: string): Promise<SupabaseClient> {
+  return (await abrirSesion(userId)).db;
+}
+
+/** El token de la persona, para pedirle algo a otra app de Golden en su nombre (documentos-legal.ts). */
+export async function tokenDeLaPersona(userId: string): Promise<string> {
+  return (await abrirSesion(userId)).token;
+}
+
+async function abrirSesion(userId: string): Promise<{ db: SupabaseClient; token: string }> {
   const guardada = sesiones.get(userId);
-  if (guardada && guardada.vence - MARGEN_MS > Date.now()) return guardada.db;
+  if (guardada && guardada.vence - MARGEN_MS > Date.now()) return guardada;
 
   const admin = supabaseAdmin();
   const { data: usuario, error: errUsuario } = await admin.auth.admin.getUserById(userId);
@@ -48,6 +57,7 @@ export async function clienteDeLaPersona(userId: string): Promise<SupabaseClient
     ...opciones,
     global: { headers: { Authorization: `Bearer ${sesion.access_token}` } },
   });
-  sesiones.set(userId, { db, vence: (sesion.expires_at ?? 0) * 1000 });
-  return db;
+  const abierta = { db, token: sesion.access_token, vence: (sesion.expires_at ?? 0) * 1000 };
+  sesiones.set(userId, abierta);
+  return abierta;
 }

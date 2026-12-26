@@ -383,6 +383,53 @@ export async function sendMediaMessage(
   return { messageId: data.messages[0].id }
 }
 
+export interface SendDocumentFileArgs {
+  phoneNumberId: string
+  accessToken: string
+  to: string
+  file: Uint8Array
+  mimeType: string
+  filename: string
+  caption?: string
+}
+
+/**
+ * Send a generated file (Word, Excel) as a document. The bytes are uploaded
+ * to Meta and sent by media id, so private documents never get a public URL.
+ */
+export async function sendDocumentFile(args: SendDocumentFileArgs): Promise<MetaSendResult> {
+  const { phoneNumberId, accessToken, to, file, mimeType, filename, caption } = args
+  const form = new FormData()
+  form.append('messaging_product', 'whatsapp')
+  form.append('type', mimeType)
+  form.append('file', new Blob([file as BlobPart], { type: mimeType }), filename)
+  const subida = await fetch(`${META_API_BASE}/${phoneNumberId}/media`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${accessToken}` },
+    body: form,
+    signal: AbortSignal.timeout(30_000),
+  })
+  if (!subida.ok) await throwMetaError(subida, `Media upload failed: ${subida.status}`)
+  const { id } = (await subida.json()) as { id?: string }
+  if (!id) throw new Error('Media id not found in Meta response')
+
+  const response = await fetch(`${META_API_BASE}/${phoneNumberId}/messages`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
+    body: JSON.stringify({
+      messaging_product: 'whatsapp',
+      recipient_type: 'individual',
+      ...campoDestino(to),
+      type: 'document',
+      document: { id, filename, ...(caption ? { caption: caption.slice(0, 1024) } : {}) },
+    }),
+    signal: AbortSignal.timeout(20_000),
+  })
+  if (!response.ok) await throwMetaError(response, `Meta API error: ${response.status}`)
+  const data = await response.json()
+  return { messageId: data.messages[0].id }
+}
+
 import type { MessageTemplate } from '@/types'
 import {
   buildSendComponents,
