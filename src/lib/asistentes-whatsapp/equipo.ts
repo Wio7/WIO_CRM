@@ -6,7 +6,7 @@
 //   - 💼 Golden Caja: quien ve alguna caja (los encargados, sólo la suya).
 //   - 🏠 Golden App: los dueños de caja (Bryce y Eric), el Asistente Golden.
 //   - ⚖️ Golden Legal: los dueños de caja y el equipo legal; consulta y arma
-//     cronogramas y contratos (documentos-legal.ts).
+//     cronogramas, contratos, cartas y pedidos de ficha (documentos-legal.ts).
 //   - Un asistente por área (areas.ts): cada número de whatsapp_team_phones ve
 //     SÓLO el de su área. Los dueños los ven todos.
 //
@@ -34,7 +34,19 @@ import { downloadMedia, getMediaUrl, sendDocumentFile, sendInteractiveButtons, s
 
 import { comoLaPersona, ejecutorCaja, herramientasCaja, instruccionesCaja, type ContextoCaja } from "./caja";
 import { AREAS, areaDelRol, ejecutorArea, herramientasArea, instruccionesArea, saludoArea, type Area } from "./areas";
+import {
+  ejecutorAcciones,
+  hacerAccion,
+  herramientasDeAcciones,
+  instruccionesDeAcciones,
+  textoDeAccion,
+  tieneAcciones,
+  type ComandoAccion,
+  type PropuestaAccion,
+  type ResumenAccion,
+} from "./acciones";
 import { HERRAMIENTAS_LEGAL, ejecutorLegal, fotoLegal, instruccionesLegal, saludoLegal } from "./legal";
+import { diaDeGerencia, textoDelDia } from "./pendientes";
 import { clienteDeLaPersona, tokenDeLaPersona } from "./sesion";
 import {
   ErrorDocumento,
@@ -44,6 +56,7 @@ import {
   ejecutorDocumentos,
   instruccionesDocumentos,
   leerResumen,
+  frase,
   pedirDocumento,
   textoDelDocumento,
   type FilaBorrador,
@@ -258,6 +271,11 @@ class Turno {
       return;
     }
 
+    // Tocó "Ver pendientes" en la plantilla de la mañana: va la lista completa.
+    if (this.e.mensaje.type === "button" && /pendiente/i.test(this.e.mensaje.button?.text ?? "") && this.persona.modos.includes("gerencia")) {
+      return this.contarPendientes();
+    }
+
     // Tocó "Ver detalle" en la plantilla del resumen: va el detalle del día.
     if (this.e.mensaje.type === "button" && this.persona.modos.includes("caja")) return this.elegir("caja");
 
@@ -354,6 +372,15 @@ class Turno {
       session_started_at: new Date().toISOString(),
       pending_question: pendiente ? pendiente.slice(0, 2000) : null,
     });
+  }
+
+  /** Lo que Gerencia tiene por hacer hoy (pendientes.ts), y se queda en ese asistente. */
+  private async contarPendientes() {
+    await this.guardarSesion({ mode: "gerencia", pending_question: null, session_started_at: new Date().toISOString() });
+    const { userId, nombre } = this.persona;
+    const texto = textoDelDia(await diaDeGerencia(await clienteDeLaPersona(userId), userId), `Hola, ${nombre}. Esto es lo de hoy.`);
+    await this.recordar("gerencia", "assistant", texto);
+    await this.enviar(`${MODOS.gerencia.marca}\n${texto}`);
   }
 
   /** Con un solo asistente se entra directo; con varios, el menú. */
@@ -456,6 +483,7 @@ class Turno {
     let propuesta: ReturnType<ReturnType<typeof ejecutorCaja>["propuesta"]> = null;
     let cobro: { id: string; borrador: BorradorCobro } | null = null;
     let documento: PropuestaDocumento | null = null;
+    let accion: PropuestaAccion | null = null;
     try {
       if (modo === "app") {
         respuesta = await this.preguntarApp(pregunta);
@@ -482,23 +510,34 @@ class Turno {
             modo === "cobranzas"
               ? ejecutorCobro({ db, admin: this.db, accountId: this.persona.accountId, userId: this.persona.userId })
               : null;
+          // Y Cobranzas, Marketing y Gerencia hacen otras cosas con su botón (acciones.ts).
+          const acciones = tieneAcciones(modo)
+            ? ejecutorAcciones({ db, admin: this.db, accountId: this.persona.accountId, userId: this.persona.userId, area: modo })
+            : null;
           respuesta = await conversar({
             db,
             accountId: this.persona.accountId,
-            sistema: pagos ? `${instruccionesArea(modo, ctx)}\n${INSTRUCCIONES_COBRO}` : instruccionesArea(modo, ctx),
-            herramientas: pagos ? [...herramientasArea(modo), ...HERRAMIENTAS_COBRO] : herramientasArea(modo),
-            ejecutar: (n, a) => (pagos?.maneja(n) ? pagos.ejecutar(n, a) : delArea(n, a)),
+            sistema: [instruccionesArea(modo, ctx), pagos && INSTRUCCIONES_COBRO, tieneAcciones(modo) && instruccionesDeAcciones(modo)]
+              .filter(Boolean)
+              .join("\n"),
+            herramientas: [
+              ...herramientasArea(modo),
+              ...(pagos ? HERRAMIENTAS_COBRO : []),
+              ...(tieneAcciones(modo) ? herramientasDeAcciones(modo) : []),
+            ],
+            ejecutar: (n, a) => (pagos?.maneja(n) ? pagos.ejecutar(n, a) : acciones?.maneja(n) ? acciones.ejecutar(n, a) : delArea(n, a)),
             historial,
             pregunta,
           });
           cobro = pagos?.propuesta() ?? null;
+          accion = acciones?.propuesta() ?? null;
         } else {
           const db = await clienteDeLaPersona(this.persona.userId);
           const ctx = { db, nombre: this.persona.nombre };
           const consultas = ejecutorLegal(ctx);
           const { accountId, userId } = this.persona;
           const vigente = await borradorVigente(this.db, accountId, userId);
-          const documentos = ejecutorDocumentos({ admin: this.db, accountId, userId, token: () => tokenDeLaPersona(userId), vigente });
+          const documentos = ejecutorDocumentos({ admin: this.db, accountId, userId, token: () => tokenDeLaPersona(userId), db, vigente });
           respuesta = await conversar({
             db,
             accountId,
@@ -537,6 +576,20 @@ class Turno {
       });
     }
     if (documento) await this.mostrarDocumento(documento);
+    if (accion) {
+      await sendInteractiveButtons({
+        phoneNumberId: this.e.phoneNumberId,
+        accessToken: this.e.accessToken,
+        to: this.e.mensaje.from,
+        bodyText: recortar(textoDeAccion(accion.resumen), 1024),
+        footerText: "El borrador vence en 10 minutos",
+        buttons: [
+          { id: `accion:si:${accion.id}`, title: accion.resumen.boton },
+          { id: `accion:corregir:${accion.id}`, title: "✏️ Corregir" },
+          { id: `accion:cancelar:${accion.id}`, title: "❌ Cancelar" },
+        ],
+      });
+    }
     if (cobro) {
       await sendInteractiveButtons({
         phoneNumberId: this.e.phoneNumberId,
@@ -707,6 +760,8 @@ class Turno {
     if (m) return this.decidirBorrador(m[1] as "si" | "corregir" | "cancelar", m[2]);
     const c = id.match(/^cobro:(si|corregir|cancelar):([0-9a-f-]{36})$/);
     if (c && this.persona.modos.includes("cobranzas")) return this.decidirCobro(c[1] as "si" | "corregir" | "cancelar", c[2]);
+    const ac = id.match(/^accion:(si|corregir|cancelar):([0-9a-f-]{36})$/);
+    if (ac) return this.decidirAccion(ac[1] as "si" | "corregir" | "cancelar", ac[2]);
     const doc = id.match(/^doc:(si|corregir|cancelar):([0-9a-f-]{36})$/);
     if (doc && this.persona.modos.includes("legal")) return this.decidirDocumento(doc[1] as "si" | "corregir" | "cancelar", doc[2]);
     return this.abrir();
@@ -722,7 +777,7 @@ class Turno {
       .eq("user_id", this.persona.userId)
       .eq("account_id", this.persona.accountId)
       .maybeSingle();
-    if (!d || ["cobro", "legal"].includes((d.command as { tipo?: string } | null)?.tipo ?? "")) {
+    if (!d || ["cobro", "legal", "accion"].includes((d.command as { tipo?: string } | null)?.tipo ?? "")) {
       await this.enviar(`${marca}\nNo encontré ese borrador.`);
       return;
     }
@@ -839,7 +894,70 @@ class Turno {
     }
   }
 
-  /** Cronogramas y contratos: sólo el botón Aprobar los deja definitivos, tal como la persona los vio. */
+  /** Gestiones, tareas, publicaciones y aprobaciones (acciones.ts): sólo el botón las hace. */
+  private async decidirAccion(accion: "si" | "corregir" | "cancelar", borradorId: string) {
+    const { data: d } = await this.db
+      .from("whatsapp_team_drafts")
+      .select("id, command, summary, status, expires_at")
+      .eq("id", borradorId)
+      .eq("user_id", this.persona.userId)
+      .eq("account_id", this.persona.accountId)
+      .maybeSingle();
+    const command = (d?.command ?? null) as ComandoAccion | null;
+    // Si ya no tiene ese asistente, el borrador tampoco vale.
+    if (!d || command?.tipo !== "accion" || !this.persona.modos.includes(command.area)) {
+      await this.enviar("No encontré ese borrador.");
+      return;
+    }
+    const { area } = command;
+    const marca = MODOS[area].marca;
+    if (this.sesion.mode !== area) await this.guardarSesion({ mode: area });
+    const { linea } = JSON.parse(d.summary as string) as ResumenAccion;
+    if (d.status !== "pending") {
+      await this.enviar(`${marca}\n${d.status === "saved" ? `Eso ya está hecho: ${linea}` : "Ese borrador ya no está activo. Pídemelo de nuevo."}`);
+      return;
+    }
+    /** Cambia el estado sólo si nadie lo cambió antes. Dice si le tocó a este toque. */
+    const pasar = async (de: string, a: string): Promise<boolean> => {
+      const { data: filas } = await this.db
+        .from("whatsapp_team_drafts")
+        .update({ status: a, decided_at: a === "pending" ? null : new Date().toISOString() })
+        .eq("id", d.id)
+        .eq("status", de)
+        .select("id");
+      return !!filas?.length;
+    };
+    if (accion !== "si") {
+      if (!(await pasar("pending", "cancelled"))) return;
+      const corrige = accion === "corregir";
+      await this.recordar(
+        area,
+        "assistant",
+        corrige ? `(Quiere corregir: ${linea}. Pregúntale qué cambia y vuelve a proponerlo.)` : `(Canceló: ${linea}. No se hizo.)`,
+      );
+      await this.enviar(`${marca}\n${corrige ? "¿Qué cambio? Dímelo y lo armo de nuevo." : "Cancelado. No hice nada."}`);
+      return;
+    }
+    if (new Date(d.expires_at as string).getTime() < Date.now()) {
+      await pasar("pending", "cancelled");
+      await this.enviar(`${marca}\nEse borrador venció (duran 10 minutos). Pídemelo de nuevo.`);
+      return;
+    }
+    // Se aparta antes de hacerlo: un doble toque no lo hace dos veces.
+    if (!(await pasar("pending", "saved"))) return;
+    try {
+      const donde = await hacerAccion(await clienteDeLaPersona(this.persona.userId), borradorId, this.persona.accountId, command);
+      await this.recordar(area, "assistant", `(Hecho: ${linea})`);
+      await this.enviar(`${marca}\nListo: ${linea}. ${donde}`);
+    } catch (err) {
+      const motivo = err instanceof Error ? err.message : "Error desconocido";
+      await pasar("saved", "pending");
+      await this.recordar(area, "assistant", `(No se hizo ${linea}: ${motivo})`);
+      await this.enviar(`${marca}\nNo se hizo: ${motivo}`);
+    }
+  }
+
+  /** Documentos de Legal: sólo el botón Aprobar los deja definitivos, tal como la persona los vio. */
   private async decidirDocumento(accion: "si" | "corregir" | "cancelar", borradorId: string) {
     const marca = MODOS.legal.marca;
     const { data } = await this.db
@@ -862,21 +980,26 @@ class Turno {
     });
     const { doc, entrada, huella } = d.command;
     const que = NOMBRE_DOCUMENTO[doc];
+    const { este, el, aprobado } = frase(doc);
     const linea = leerResumen(d.summary).resumen.slice(0, 2).join(" · ");
 
     if (d.status === "saved" && accion === "si") {
+      if (doc === "ficha") {
+        await this.enviar(`${marca}\nEse pedido ya está enviado a Técnica.`);
+        return;
+      }
       // Ya aprobado: se vuelve a mandar, sin guardarlo otra vez.
       try {
         const r = await pedirDocumento(await tokenDeLaPersona(this.persona.userId), { tipo: doc, accion: "definitivo", entrada, huella });
         const llego = r.estado === "listo" && (await this.enviarArchivo(r, r.nombre, "Documento definitivo."));
-        await this.enviar(`${marca}\nEse ${que} ya estaba aprobado.${llego ? " Te lo mandé de nuevo." : " No pude mandarlo ahora: intenta en un momento."}`);
+        await this.enviar(`${marca}\n${este} ${que} ya estaba ${aprobado}.${llego ? " Te lo mandé de nuevo." : " No pude mandarlo ahora: intenta en un momento."}`);
       } catch (err) {
-        await this.enviar(`${marca}\nEse ${que} ya estaba aprobado, pero no pude mandarlo de nuevo. ${err instanceof Error ? err.message : ""}`);
+        await this.enviar(`${marca}\n${este} ${que} ya estaba ${aprobado}, pero no pude mandarlo de nuevo. ${err instanceof Error ? err.message : ""}`);
       }
       return;
     }
     if (d.status !== "pending") {
-      await this.enviar(`${marca}\n${d.status === "saved" ? `Ese ${que} ya está aprobado.` : "Ese borrador ya no está activo: usa el más reciente."} Si necesitas cambiar algo, dímelo y armo otro.`);
+      await this.enviar(`${marca}\n${d.status === "saved" ? `${este} ${que} ya está ${aprobado}.` : "Ese borrador ya no está activo: usa el más reciente."} Si necesitas cambiar algo, dímelo y armo otro.`);
       return;
     }
 
@@ -893,7 +1016,7 @@ class Turno {
 
     if (accion === "cancelar") {
       if (!(await pasar("pending", "cancelled"))) return;
-      await this.recordar("legal", "assistant", `(Canceló el borrador del ${que}: ${linea}. No se guardó.)`);
+      await this.recordar("legal", "assistant", `(Canceló el borrador de ${el}: ${linea}. No se guardó.)`);
       await this.enviar(`${marca}\nCancelado. No guardé nada.`);
       return;
     }
@@ -904,7 +1027,7 @@ class Turno {
     }
     if (accion === "corregir") {
       // Sigue vigente: la corrección se pone encima y sale una versión nueva.
-      await this.recordar("legal", "assistant", `(Quiere corregir el ${que}: ${linea}. Lo que diga ahora es la corrección.)`);
+      await this.recordar("legal", "assistant", `(Quiere corregir ${el}: ${linea}. Lo que diga ahora es la corrección.)`);
       await this.enviar(`${marca}\n¿Qué cambio? Dímelo por texto o audio y te mando la versión corregida.`);
       return;
     }
@@ -920,25 +1043,32 @@ class Turno {
       const cambio = err instanceof ErrorDocumento && err.cambio;
       // Vuelve a quedar pendiente en los dos casos: la huella impide aprobar algo distinto de lo que vio.
       await pasar("saved", "pending");
-      await this.recordar("legal", "assistant", `(No se aprobó el ${que}: ${motivo})`);
+      await this.recordar("legal", "assistant", `(No se aprobó ${el}: ${motivo})`);
       await this.enviar(
         cambio
-          ? `${marca}\nNo lo aprobé: los datos cambiaron desde ese borrador. Escríbeme "arma el ${que} de nuevo" y te mando la versión al día.`
+          ? `${marca}\nNo lo aprobé: los datos cambiaron desde ese borrador. Escríbeme "arma ${el} de nuevo" y te mando la versión al día.`
           : `${marca}\nNo pude confirmar la aprobación: ${motivo} Toca Aprobar otra vez en un momento.`,
       );
       return;
     }
     if (r.registro) await this.db.from("whatsapp_team_drafts").update({ result_id: r.registro }).eq("id", d.id);
+    if (doc === "ficha") {
+      await this.recordar("legal", "assistant", `(Pedido enviado a Técnica: ${linea})`);
+      await this.enviar(`${marca}\nListo, pedido enviado. Técnica ya lo ve en su app; pregúntame luego si ya entregó la ficha.`);
+      return;
+    }
     const llego = await this.enviarArchivo(r, r.nombre, "Documento definitivo.");
     const guardado =
       doc === "cronograma"
         ? "Quedó guardado en Golden Legal, en Expedientes."
+        : doc === "carta"
+          ? "Quedó registrada en Golden Legal, pendiente de la firma de Gerencia. La versión por correo se baja en la app."
         : entrada.solicitud
           ? "Quedó registrado en Golden Legal como contrato generado."
           : "Como no sale de una separación, no queda registro en Golden Legal: guarda este archivo.";
-    await this.recordar("legal", "assistant", `(Aprobado el ${que}: ${linea})`);
+    await this.recordar("legal", "assistant", `(Se aprobó ${el}: ${linea})`);
     await this.enviar(
-      `${marca}\nListo, ${que} aprobado. ${guardado}${llego ? "" : " No pude mandarte el archivo: toca Aprobar otra vez y te lo reenvío."}`,
+      `${marca}\nListo, ${que} ${aprobado}. ${guardado}${llego ? "" : " No pude mandarte el archivo: toca Aprobar otra vez y te lo reenvío."}`,
     );
   }
 

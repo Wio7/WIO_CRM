@@ -104,7 +104,7 @@ type FilaCartera = {
 
 const PAGINA = 1000;
 /** Supabase entrega de a 1000 filas: las junta todas. */
-async function todas<T>(pedir: (desde: number, hasta: number) => PromiseLike<{ data: unknown; error: { message: string } | null }>) {
+export async function todas<T>(pedir: (desde: number, hasta: number) => PromiseLike<{ data: unknown; error: { message: string } | null }>) {
   const filas: T[] = [];
   for (let i = 0; ; i += PAGINA) {
     const { data, error } = await pedir(i, i + PAGINA - 1);
@@ -530,7 +530,7 @@ const L: Record<string, Llamada> = {
       const hasta = m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, "0")}-01`;
       const { data, error } = await ctx.db
         .from("marketing_pieces")
-        .select("title, network, format, scheduled_on, status, review_note, published_at")
+        .select("id, title, network, format, scheduled_on, status, review_note, published_at")
         .gte("scheduled_on", desde)
         .lt("scheduled_on", hasta)
         .order("scheduled_on");
@@ -728,7 +728,7 @@ export const DEF_AREAS: Record<Area, DefArea> = {
     boton: "💰 Cobranzas",
     nombre: "Golden Cobranzas",
     queHace:
-      "clientes y sus cuotas, estados de cuenta, quién está atrasado, pagos recibidos, gestiones y promesas, cartas, lo cobrado en el año, promociones y lo que pediste a otras áreas",
+      "clientes y sus cuotas, estados de cuenta, quién está atrasado, pagos recibidos, gestiones y promesas, cartas, lo cobrado en el año, promociones y lo que pediste a otras áreas. También registro pagos con su voucher, gestiones y promesas",
     pagina: "la página de Cobranzas",
     llamadas: [
       "clientes_y_cuotas",
@@ -750,7 +750,7 @@ export const DEF_AREAS: Record<Area, DefArea> = {
     boton: "📊 Gerencia",
     nombre: "Golden Gerencia",
     queHace:
-      "todas las áreas: lo que espera tu aprobación, Caja Ica, la cobranza (por cuenta, del año, atrasos y cartas), ventas, legalizaciones, marketing y Técnica",
+      "todas las áreas: lo que espera tu aprobación, Caja Ica, la cobranza (por cuenta, del año, atrasos y cartas), ventas, legalizaciones, marketing y Técnica. También puedes aprobar o rechazar desde aquí",
     pagina: "la página de Gerencia o la del área",
     // Gerencia ve todas las áreas: todas las herramientas.
     llamadas: Object.keys(L),
@@ -760,7 +760,7 @@ export const DEF_AREAS: Record<Area, DefArea> = {
     boton: "📣 Marketing",
     nombre: "Golden Marketing",
     queHace:
-      "el resumen del mes, los leads, la inversión en publicidad, el calendario de publicaciones y las tareas del equipo",
+      "el resumen del mes, los leads, la inversión en publicidad, el calendario de publicaciones y las tareas del equipo. También creo tareas y publicaciones",
     pagina: "la página de Marketing",
     llamadas: [
       "resumen_marketing",
