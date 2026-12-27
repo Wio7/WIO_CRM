@@ -34,7 +34,19 @@ import { downloadMedia, getMediaUrl, sendDocumentFile, sendInteractiveButtons, s
 
 import { comoLaPersona, ejecutorCaja, herramientasCaja, instruccionesCaja, type ContextoCaja } from "./caja";
 import { AREAS, areaDelRol, ejecutorArea, herramientasArea, instruccionesArea, saludoArea, type Area } from "./areas";
+import {
+  ejecutorAcciones,
+  hacerAccion,
+  herramientasDeAcciones,
+  instruccionesDeAcciones,
+  textoDeAccion,
+  tieneAcciones,
+  type ComandoAccion,
+  type PropuestaAccion,
+  type ResumenAccion,
+} from "./acciones";
 import { HERRAMIENTAS_LEGAL, ejecutorLegal, fotoLegal, instruccionesLegal, saludoLegal } from "./legal";
+import { diaDeGerencia, textoDelDia } from "./pendientes";
 import { clienteDeLaPersona, tokenDeLaPersona } from "./sesion";
 import {
   ErrorDocumento,
@@ -259,6 +271,11 @@ class Turno {
       return;
     }
 
+    // Tocó "Ver pendientes" en la plantilla de la mañana: va la lista completa.
+    if (this.e.mensaje.type === "button" && /pendiente/i.test(this.e.mensaje.button?.text ?? "") && this.persona.modos.includes("gerencia")) {
+      return this.contarPendientes();
+    }
+
     // Tocó "Ver detalle" en la plantilla del resumen: va el detalle del día.
     if (this.e.mensaje.type === "button" && this.persona.modos.includes("caja")) return this.elegir("caja");
 
@@ -355,6 +372,15 @@ class Turno {
       session_started_at: new Date().toISOString(),
       pending_question: pendiente ? pendiente.slice(0, 2000) : null,
     });
+  }
+
+  /** Lo que Gerencia tiene por hacer hoy (pendientes.ts), y se queda en ese asistente. */
+  private async contarPendientes() {
+    await this.guardarSesion({ mode: "gerencia", pending_question: null, session_started_at: new Date().toISOString() });
+    const { userId, nombre } = this.persona;
+    const texto = textoDelDia(await diaDeGerencia(await clienteDeLaPersona(userId), userId), `Hola, ${nombre}. Esto es lo de hoy.`);
+    await this.recordar("gerencia", "assistant", texto);
+    await this.enviar(`${MODOS.gerencia.marca}\n${texto}`);
   }
 
   /** Con un solo asistente se entra directo; con varios, el menú. */
@@ -457,6 +483,7 @@ class Turno {
     let propuesta: ReturnType<ReturnType<typeof ejecutorCaja>["propuesta"]> = null;
     let cobro: { id: string; borrador: BorradorCobro } | null = null;
     let documento: PropuestaDocumento | null = null;
+    let accion: PropuestaAccion | null = null;
     try {
       if (modo === "app") {
         respuesta = await this.preguntarApp(pregunta);
@@ -483,16 +510,27 @@ class Turno {
             modo === "cobranzas"
               ? ejecutorCobro({ db, admin: this.db, accountId: this.persona.accountId, userId: this.persona.userId })
               : null;
+          // Y Cobranzas, Marketing y Gerencia hacen otras cosas con su botón (acciones.ts).
+          const acciones = tieneAcciones(modo)
+            ? ejecutorAcciones({ db, admin: this.db, accountId: this.persona.accountId, userId: this.persona.userId, area: modo })
+            : null;
           respuesta = await conversar({
             db,
             accountId: this.persona.accountId,
-            sistema: pagos ? `${instruccionesArea(modo, ctx)}\n${INSTRUCCIONES_COBRO}` : instruccionesArea(modo, ctx),
-            herramientas: pagos ? [...herramientasArea(modo), ...HERRAMIENTAS_COBRO] : herramientasArea(modo),
-            ejecutar: (n, a) => (pagos?.maneja(n) ? pagos.ejecutar(n, a) : delArea(n, a)),
+            sistema: [instruccionesArea(modo, ctx), pagos && INSTRUCCIONES_COBRO, tieneAcciones(modo) && instruccionesDeAcciones(modo)]
+              .filter(Boolean)
+              .join("\n"),
+            herramientas: [
+              ...herramientasArea(modo),
+              ...(pagos ? HERRAMIENTAS_COBRO : []),
+              ...(tieneAcciones(modo) ? herramientasDeAcciones(modo) : []),
+            ],
+            ejecutar: (n, a) => (pagos?.maneja(n) ? pagos.ejecutar(n, a) : acciones?.maneja(n) ? acciones.ejecutar(n, a) : delArea(n, a)),
             historial,
             pregunta,
           });
           cobro = pagos?.propuesta() ?? null;
+          accion = acciones?.propuesta() ?? null;
         } else {
           const db = await clienteDeLaPersona(this.persona.userId);
           const ctx = { db, nombre: this.persona.nombre };
@@ -538,6 +576,20 @@ class Turno {
       });
     }
     if (documento) await this.mostrarDocumento(documento);
+    if (accion) {
+      await sendInteractiveButtons({
+        phoneNumberId: this.e.phoneNumberId,
+        accessToken: this.e.accessToken,
+        to: this.e.mensaje.from,
+        bodyText: recortar(textoDeAccion(accion.resumen), 1024),
+        footerText: "El borrador vence en 10 minutos",
+        buttons: [
+          { id: `accion:si:${accion.id}`, title: accion.resumen.boton },
+          { id: `accion:corregir:${accion.id}`, title: "✏️ Corregir" },
+          { id: `accion:cancelar:${accion.id}`, title: "❌ Cancelar" },
+        ],
+      });
+    }
     if (cobro) {
       await sendInteractiveButtons({
         phoneNumberId: this.e.phoneNumberId,
@@ -708,6 +760,8 @@ class Turno {
     if (m) return this.decidirBorrador(m[1] as "si" | "corregir" | "cancelar", m[2]);
     const c = id.match(/^cobro:(si|corregir|cancelar):([0-9a-f-]{36})$/);
     if (c && this.persona.modos.includes("cobranzas")) return this.decidirCobro(c[1] as "si" | "corregir" | "cancelar", c[2]);
+    const ac = id.match(/^accion:(si|corregir|cancelar):([0-9a-f-]{36})$/);
+    if (ac) return this.decidirAccion(ac[1] as "si" | "corregir" | "cancelar", ac[2]);
     const doc = id.match(/^doc:(si|corregir|cancelar):([0-9a-f-]{36})$/);
     if (doc && this.persona.modos.includes("legal")) return this.decidirDocumento(doc[1] as "si" | "corregir" | "cancelar", doc[2]);
     return this.abrir();
@@ -723,7 +777,7 @@ class Turno {
       .eq("user_id", this.persona.userId)
       .eq("account_id", this.persona.accountId)
       .maybeSingle();
-    if (!d || ["cobro", "legal"].includes((d.command as { tipo?: string } | null)?.tipo ?? "")) {
+    if (!d || ["cobro", "legal", "accion"].includes((d.command as { tipo?: string } | null)?.tipo ?? "")) {
       await this.enviar(`${marca}\nNo encontré ese borrador.`);
       return;
     }
@@ -837,6 +891,69 @@ class Turno {
       await cerrar("failed");
       await this.recordar("cobranzas", "assistant", `(No se registró ${linea}: ${motivo})`);
       await this.enviar(`${marca}\nNo se registró: ${motivo}`);
+    }
+  }
+
+  /** Gestiones, tareas, publicaciones y aprobaciones (acciones.ts): sólo el botón las hace. */
+  private async decidirAccion(accion: "si" | "corregir" | "cancelar", borradorId: string) {
+    const { data: d } = await this.db
+      .from("whatsapp_team_drafts")
+      .select("id, command, summary, status, expires_at")
+      .eq("id", borradorId)
+      .eq("user_id", this.persona.userId)
+      .eq("account_id", this.persona.accountId)
+      .maybeSingle();
+    const command = (d?.command ?? null) as ComandoAccion | null;
+    // Si ya no tiene ese asistente, el borrador tampoco vale.
+    if (!d || command?.tipo !== "accion" || !this.persona.modos.includes(command.area)) {
+      await this.enviar("No encontré ese borrador.");
+      return;
+    }
+    const { area } = command;
+    const marca = MODOS[area].marca;
+    if (this.sesion.mode !== area) await this.guardarSesion({ mode: area });
+    const { linea } = JSON.parse(d.summary as string) as ResumenAccion;
+    if (d.status !== "pending") {
+      await this.enviar(`${marca}\n${d.status === "saved" ? `Eso ya está hecho: ${linea}` : "Ese borrador ya no está activo. Pídemelo de nuevo."}`);
+      return;
+    }
+    /** Cambia el estado sólo si nadie lo cambió antes. Dice si le tocó a este toque. */
+    const pasar = async (de: string, a: string): Promise<boolean> => {
+      const { data: filas } = await this.db
+        .from("whatsapp_team_drafts")
+        .update({ status: a, decided_at: a === "pending" ? null : new Date().toISOString() })
+        .eq("id", d.id)
+        .eq("status", de)
+        .select("id");
+      return !!filas?.length;
+    };
+    if (accion !== "si") {
+      if (!(await pasar("pending", "cancelled"))) return;
+      const corrige = accion === "corregir";
+      await this.recordar(
+        area,
+        "assistant",
+        corrige ? `(Quiere corregir: ${linea}. Pregúntale qué cambia y vuelve a proponerlo.)` : `(Canceló: ${linea}. No se hizo.)`,
+      );
+      await this.enviar(`${marca}\n${corrige ? "¿Qué cambio? Dímelo y lo armo de nuevo." : "Cancelado. No hice nada."}`);
+      return;
+    }
+    if (new Date(d.expires_at as string).getTime() < Date.now()) {
+      await pasar("pending", "cancelled");
+      await this.enviar(`${marca}\nEse borrador venció (duran 10 minutos). Pídemelo de nuevo.`);
+      return;
+    }
+    // Se aparta antes de hacerlo: un doble toque no lo hace dos veces.
+    if (!(await pasar("pending", "saved"))) return;
+    try {
+      const donde = await hacerAccion(await clienteDeLaPersona(this.persona.userId), borradorId, this.persona.accountId, command);
+      await this.recordar(area, "assistant", `(Hecho: ${linea})`);
+      await this.enviar(`${marca}\nListo: ${linea}. ${donde}`);
+    } catch (err) {
+      const motivo = err instanceof Error ? err.message : "Error desconocido";
+      await pasar("saved", "pending");
+      await this.recordar(area, "assistant", `(No se hizo ${linea}: ${motivo})`);
+      await this.enviar(`${marca}\nNo se hizo: ${motivo}`);
     }
   }
 
