@@ -3,8 +3,8 @@
 //
 // Lee lo mismo que la app de Golden Legal (legal_snapshot) con la sesión
 // de la persona (sesion.ts), así que legal_role decide qué ve. Los
-// cronogramas y contratos se arman con documentos-legal.ts y sólo se
-// guardan con el botón Aprobar; aprobar o denegar separaciones sigue
+// cronogramas, contratos, cartas y pedidos de ficha se arman con
+// documentos-legal.ts y sólo se guardan con el botón Aprobar; aprobar o denegar separaciones sigue
 // siendo en la app.
 // ============================================================
 
@@ -83,7 +83,7 @@ export function instruccionesLegal(ctx: ContextoLegal): string {
     "Sólo atiendes temas de Legal. Si piden algo de otra área, di que eso lo ve esa área.",
     "Reglas:",
     "- Usa SIEMPRE las herramientas. Nunca inventes clientes, lotes, montos ni estados.",
-    "- Aprobar, denegar u observar una separación, y las cartas notariales, fichas técnicas y pedidos a otras áreas, se hacen en la app de Golden Legal: si los piden, dilo.",
+    "- Aprobar, denegar u observar una separación, y los demás pedidos a otras áreas, se hacen en la app de Golden Legal: si los piden, dilo.",
     "- Responde corto para el celular: listas con '- ', montos con su moneda (S/ o US$), *negrita* (un asterisco) sólo para lo importante.",
     "- Cuida los datos personales: da el DNI sólo si lo piden.",
   ].join("\n");

@@ -1,8 +1,10 @@
 // ============================================================
-// Cronogramas y contratos de Golden Legal por WhatsApp.
+// Cronogramas, contratos, cartas notariales y pedidos de ficha técnica de
+// Golden Legal por WhatsApp.
 //
 //   1. La persona pide el documento (texto o audio) y el asistente junta los
-//      datos con borrador_cronograma / borrador_contrato.
+//      datos con borrador_cronograma / borrador_contrato / borrador_carta /
+//      pedir_ficha_tecnica (la ficha es un pedido a Técnica: no lleva archivo).
 //   2. Golden Legal (POST /api/legal/documentos, con la sesión de la persona)
 //      dice qué falta o devuelve el archivo. Los modelos, las cuentas y los
 //      montos en letras viven sólo allá: la IA no redacta ni calcula.
@@ -19,7 +21,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 const URL_LEGAL = (process.env.GOLDEN_LEGAL_URL ?? "").trim() || "https://golden-legal.vercel.app";
 export const DURACION_BORRADOR_MS = 24 * 60 * 60 * 1000;
 
-export type TipoDocumento = "contrato" | "cronograma";
+export type TipoDocumento = "contrato" | "cronograma" | "carta" | "ficha";
 type Datos = Record<string, unknown>;
 
 export interface ComandoDocumento {
@@ -44,11 +46,21 @@ export interface PropuestaDocumento {
   doc: TipoDocumento;
   resumen: string[];
   avisos: string[];
-  /** Sin archivo: sólo se vuelven a mostrar los botones. */
+  /** Sin archivo: la ficha no lleva, o sólo se vuelven a mostrar los botones. */
   documento: DocumentoListo | null;
 }
 
-export const NOMBRE_DOCUMENTO: Record<TipoDocumento, string> = { contrato: "contrato", cronograma: "cronograma" };
+export const NOMBRE_DOCUMENTO: Record<TipoDocumento, string> = {
+  contrato: "contrato",
+  cronograma: "cronograma",
+  carta: "carta notarial",
+  ficha: "pedido de ficha técnica",
+};
+/** Con su artículo y su participio: "la carta notarial" va en femenino. */
+export const frase = (doc: TipoDocumento) => {
+  const f = doc === "carta";
+  return { este: f ? "Esa" : "Ese", el: `${f ? "la" : "el"} ${NOMBRE_DOCUMENTO[doc]}`, aprobado: f ? "aprobada" : "aprobado" };
+};
 
 const esObjeto = (v: unknown): v is Datos => !!v && typeof v === "object" && !Array.isArray(v);
 
@@ -84,7 +96,7 @@ export async function pedirDocumento(
   }
   const j = (await r.json().catch(() => null)) as (Datos & { error?: string; cambio?: boolean }) | null;
   if (!r.ok || !j) throw new ErrorDocumento(j?.error ?? "Golden Legal no pudo armar el documento.", j?.cambio === true);
-  if (j.estado === "listo") return { ...j, archivo: Buffer.from(String(j.archivo), "base64") } as unknown as Respuesta;
+  if (j.estado === "listo") return { ...j, archivo: Buffer.from(String(j.archivo ?? ""), "base64") } as unknown as Respuesta;
   return j as unknown as Respuesta;
 }
 
@@ -117,7 +129,8 @@ const igual = (a: unknown, b: unknown) =>
   String(b ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, " ").trim().toLowerCase();
 
 function identidad(doc: TipoDocumento, e: Datos): { persona: unknown; dni: unknown; lote: unknown } {
-  if (doc === "cronograma") return { persona: e.cliente, dni: e.dni, lote: e.lote };
+  if (doc === "cronograma" || doc === "carta") return { persona: e.cliente, dni: e.dni, lote: e.lote };
+  if (doc === "ficha") return { persona: e.cliente, dni: e.manzana, lote: e.lote };
   const d = esObjeto(e.datos) ? e.datos : {};
   const t = esObjeto(d.titular) ? d.titular : {};
   const l = esObjeto(d.lote) ? d.lote : {};
@@ -139,7 +152,7 @@ export function esOtraOperacion(doc: TipoDocumento, previa: Datos, cambios: Dato
 
 export function textoDelDocumento(p: Pick<PropuestaDocumento, "doc" | "resumen" | "avisos">): string {
   return [
-    `*Borrador de ${NOMBRE_DOCUMENTO[p.doc]}*`,
+    p.doc === "ficha" ? "*Pedido de ficha técnica*" : `*Borrador de ${NOMBRE_DOCUMENTO[p.doc]}*`,
     ...p.resumen,
     ...(p.avisos.length ? ["", "Revisa:", ...p.avisos.map((a) => `- ${a}`)] : []),
     "",
@@ -151,13 +164,15 @@ export function textoDelDocumento(p: Pick<PropuestaDocumento, "doc" | "resumen" 
 
 export function instruccionesDocumentos(vigente: FilaBorrador | null): string {
   return [
-    "Documentos (cronogramas y contratos):",
-    "- Los armas tú con `borrador_cronograma` y `borrador_contrato`. Nunca escribas el documento ni calcules cuotas en el chat.",
+    "Documentos (cronogramas, contratos, cartas notariales y pedidos de ficha técnica):",
+    "- Los armas tú con `borrador_cronograma`, `borrador_contrato`, `borrador_carta` y `pedir_ficha_tecnica`. Nunca escribas el documento ni calcules cuotas en el chat.",
     "- Si es de una separación, búscala primero con `separaciones` y pasa su id en `solicitud`: trae los datos del expediente. Si hay varias parecidas, pregunta cuál es.",
     "- Llama a la herramienta en cuanto sepas qué documento es, con lo que ya te dijeron. Ella responde qué falta: pide TODO lo que falta en un solo mensaje, en lista corta, con esas mismas preguntas.",
     "- Pasa sólo datos que la persona dijo o que salieron de las herramientas. No supongas montos, fechas, DNI, Sr./Sra. ni cómo se pagó.",
     "- Fechas como AAAA-MM-DD. Montos como número, sin 'S/'.",
     "- Para corregir, llama otra vez con `continuar: true` y sólo lo que cambia. Para otro cliente u otro documento, `continuar: false`.",
+    "- Carta notarial (o de resolución): pasa el cliente como te lo dijeron, la herramienta lo busca entre los que tienen cuotas vencidas y trae cuotas y datos guardados. Si hay varios, pregunta cuál. Al aprobarla queda pendiente de la firma de Gerencia; luego Administración la envía. Anularla o registrar los cargos se hace en la app.",
+    "- Ficha técnica: `pedir_ficha_tecnica` se la pide a Técnica, que la hace y la entrega. Tú no la redactas. Para ver una ya entregada, busca su id con `fichas_pedidas_a_tecnica` y usa `abrir_ficha_tecnica`.",
     "- Cuando esté listo, el archivo y los botones salen solos: di en una línea que lo revise. No digas que ya quedó guardado.",
     "- Si te escriben que está bien o que lo apruebas, usa `mostrar_aprobacion`: sólo el botón Aprobar lo deja definitivo.",
     "- No envías documentos al cliente ni a otras áreas: eso lo hace la persona.",
@@ -292,6 +307,77 @@ export const HERRAMIENTAS_DOCUMENTOS = [
   {
     type: "function",
     function: {
+      name: "borrador_carta",
+      description:
+        "Arma o corrige el borrador de la carta notarial (o de resolución) de un cliente con cuotas vencidas, en Word y con el modelo oficial. Responde qué falta o que ya está listo. No guarda nada.",
+      parameters: {
+        type: "object",
+        properties: {
+          continuar: CONTINUAR,
+          cliente: texto("Nombre del cliente, como lo dijeron"),
+          dni: texto("DNI, si lo dicen"),
+          manzana: texto("Manzana, si la dicen"),
+          lote: texto("Número de lote, si lo dicen"),
+          medio: { type: "string", enum: ["notaria", "correo"], description: "notaria: carta notarial (lo normal). correo: carta de resolución." },
+          empresa: { type: "string", enum: ["golden", "dream"], description: "Sólo si la herramienta lo pregunta" },
+          direccion: texto("Dirección del cliente"),
+          distrito: texto("Distrito"),
+          provincia: texto("Provincia"),
+          departamento: texto("Departamento"),
+          fecha_contrato: texto("Fecha de firma del contrato, AAAA-MM-DD"),
+          cotitulares: {
+            type: "array",
+            description: "Los otros compradores del contrato. La lista entera cada vez.",
+            items: objeto({ nombre: texto("Nombres y apellidos"), dni: texto("DNI") }),
+          },
+          trato: { type: "string", enum: ["sr", "sra"], description: "Sr. o Sra., si es un solo comprador" },
+          inicial_cuotas: { type: "integer", description: "En cuántas cuotas pagó la inicial; 0 si fue de una sola vez" },
+          incluir: { type: "string", enum: ["todas", "mensuales", "iniciales"], description: "Qué cuotas vencidas menciona. Por defecto, todas." },
+          clausula: texto("Número de la cláusula de resolución de su contrato, ej. DÉCIMA TERCERA"),
+          motivo_cambio: texto("Por qué cambian los datos del cliente que ya estaban guardados"),
+          fecha: texto("Fecha de la carta, AAAA-MM-DD. Si no la dicen, hoy."),
+        },
+        required: ["continuar"],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "pedir_ficha_tecnica",
+      description: "Prepara el pedido de una ficha técnica al área Técnica. Sólo sale cuando la persona toca Aprobar.",
+      parameters: {
+        type: "object",
+        properties: {
+          continuar: CONTINUAR,
+          proyecto: texto("Proyecto con su etapa, ej. puesta-del-sol-v, colinas-del-este-2, los-eucaliptos"),
+          manzana: texto("Manzana"),
+          lote: texto("Número de lote"),
+          cliente: texto("Nombre del cliente, sin DNI ni teléfono"),
+          nota: texto("Lo que Técnica debe saber, sin DNI, teléfonos ni cuentas"),
+        },
+        required: ["continuar"],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "abrir_ficha_tecnica",
+      description: "El enlace (dura 10 minutos) para ver una ficha técnica que Técnica ya entregó.",
+      parameters: {
+        type: "object",
+        properties: { pedido: texto("Id del pedido, de fichas_pedidas_a_tecnica") },
+        required: ["pedido"],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
       name: "mostrar_aprobacion",
       description: "Vuelve a mostrar los botones Aprobar, Corregir y Cancelar del borrador vigente.",
       parameters: { type: "object", properties: {}, additionalProperties: false },
@@ -307,6 +393,8 @@ export interface ContextoDocumentos {
   accountId: string;
   userId: string;
   token: () => Promise<string>;
+  /** Con la sesión de la persona: sólo para abrir una ficha entregada. */
+  db: SupabaseClient;
   vigente: FilaBorrador | null;
 }
 
@@ -365,9 +453,19 @@ export function ejecutorDocumentos(ctx: ContextoDocumentos) {
       doc,
       resumen: r.resumen,
       avisos: r.avisos,
-      documento: { nombre: r.nombre, mime: r.mime, archivo: r.archivo, resumen: r.resumen, avisos: r.avisos },
+      documento: doc === "ficha" ? null : { nombre: r.nombre, mime: r.mime, archivo: r.archivo, resumen: r.resumen, avisos: r.avisos },
     };
-    return { listo: true, resumen: r.resumen, avisos: r.avisos, instruccion: "El archivo y los botones salen solos. Dile en una línea que lo revise." };
+    return { listo: true, resumen: r.resumen, avisos: r.avisos, instruccion: `${doc === "ficha" ? "Los botones salen" : "El archivo y los botones salen"} solos. Dile en una línea que lo revise.` };
+  }
+
+  async function abrirFicha(pedido: unknown): Promise<unknown> {
+    const { data, error } = await ctx.db.rpc("legal_ficha_pedido_archivo", { p_id: String(pedido ?? "") });
+    if (error || !data) return { error: error?.message ?? "Ese pedido todavía no tiene ficha." };
+    const ruta = String(data).trim();
+    // Técnica puede entregarla como enlace de Drive u OneDrive.
+    if (/^https:\/\//i.test(ruta)) return { enlace: ruta };
+    const { data: firmado, error: e2 } = await ctx.db.storage.from("tecnica").createSignedUrl(ruta, 600);
+    return e2 || !firmado?.signedUrl ? { error: "No se pudo abrir la ficha." } : { enlace: firmado.signedUrl, vence: "en 10 minutos" };
   }
 
   return {
@@ -383,6 +481,9 @@ export function ejecutorDocumentos(ctx: ContextoDocumentos) {
       }
       try {
         if (nombre === "borrador_contrato") return await armar("contrato", args);
+        if (nombre === "borrador_carta") return await armar("carta", args);
+        if (nombre === "pedir_ficha_tecnica") return await armar("ficha", args);
+        if (nombre === "abrir_ficha_tecnica") return await abrirFicha(args.pedido);
         if (nombre === "borrador_cronograma") return await armar("cronograma", args);
         if (!vigente) return { error: "No hay ningún borrador vigente." };
         if (!vigente.command.listo) return { error: "Al borrador todavía le faltan datos: complétalo primero." };

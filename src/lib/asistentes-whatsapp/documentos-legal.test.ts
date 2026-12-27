@@ -223,6 +223,36 @@ describe("documentos de Legal por WhatsApp", () => {
   });
 });
 
+describe("carta notarial y ficha técnica", () => {
+  it("la carta aprobada queda pendiente de la firma de Gerencia", async () => {
+    await pide("borrador_carta", { continuar: false, cliente: "Ana Ruiz" });
+    expect(sendDocumentFile.mock.calls[0][0].filename).toContain("BORRADOR");
+    expect(cuantos("guardar")).toBe(0);
+    await toca(boton("si"));
+    expect(pedidos.at(-1)).toMatchObject({ tipo: "carta", accion: "guardar" });
+    expect(ultimo()).toContain("carta notarial aprobada");
+    expect(ultimo()).toContain("firma de Gerencia");
+    await toca(boton("si"));
+    expect(ultimo()).toContain("Esa carta notarial ya estaba aprobada");
+  });
+  it("la ficha sale sin archivo, con botones, y se pide una sola vez", async () => {
+    legal = (p) => ({ j: { ...listo(p).j, archivo: null, nombre: "", resumen: ["Ficha técnica: Puesta del Sol V · Mz Q Lt 10"] } });
+    await pide("pedir_ficha_tecnica", { continuar: false, proyecto: "puesta-del-sol-v", manzana: "Q", lote: "10" });
+    expect(sendDocumentFile).not.toHaveBeenCalled();
+    expect(sendInteractiveButtons.mock.calls[0][0].bodyText).toContain("Mz Q Lt 10");
+    const si = boton("si");
+    await toca(si);
+    expect(ultimo()).toContain("Técnica ya lo ve");
+    await toca(si);
+    expect(ultimo()).toContain("ya está enviado");
+    expect(cuantos("guardar")).toBe(1);
+    expect(sendDocumentFile).not.toHaveBeenCalled();
+  });
+  it("la carta de otro cliente no hereda nada", () => {
+    expect(esOtraOperacion("carta", { cliente: "Ana", lote: "12" }, { cliente: "Luis", lote: "3" })).toBe(true);
+  });
+});
+
 describe("esOtraOperacion", () => {
   const previa = { cliente: "Ana Ruiz", dni: "1", lote: "12" };
   it("corregir un solo dato no cambia de cliente", () => {

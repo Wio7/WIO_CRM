@@ -6,7 +6,7 @@
 //   - 💼 Golden Caja: quien ve alguna caja (los encargados, sólo la suya).
 //   - 🏠 Golden App: los dueños de caja (Bryce y Eric), el Asistente Golden.
 //   - ⚖️ Golden Legal: los dueños de caja y el equipo legal; consulta y arma
-//     cronogramas y contratos (documentos-legal.ts).
+//     cronogramas, contratos, cartas y pedidos de ficha (documentos-legal.ts).
 //   - Un asistente por área (areas.ts): cada número de whatsapp_team_phones ve
 //     SÓLO el de su área. Los dueños los ven todos.
 //
@@ -44,6 +44,7 @@ import {
   ejecutorDocumentos,
   instruccionesDocumentos,
   leerResumen,
+  frase,
   pedirDocumento,
   textoDelDocumento,
   type FilaBorrador,
@@ -498,7 +499,7 @@ class Turno {
           const consultas = ejecutorLegal(ctx);
           const { accountId, userId } = this.persona;
           const vigente = await borradorVigente(this.db, accountId, userId);
-          const documentos = ejecutorDocumentos({ admin: this.db, accountId, userId, token: () => tokenDeLaPersona(userId), vigente });
+          const documentos = ejecutorDocumentos({ admin: this.db, accountId, userId, token: () => tokenDeLaPersona(userId), db, vigente });
           respuesta = await conversar({
             db,
             accountId,
@@ -839,7 +840,7 @@ class Turno {
     }
   }
 
-  /** Cronogramas y contratos: sólo el botón Aprobar los deja definitivos, tal como la persona los vio. */
+  /** Documentos de Legal: sólo el botón Aprobar los deja definitivos, tal como la persona los vio. */
   private async decidirDocumento(accion: "si" | "corregir" | "cancelar", borradorId: string) {
     const marca = MODOS.legal.marca;
     const { data } = await this.db
@@ -862,21 +863,26 @@ class Turno {
     });
     const { doc, entrada, huella } = d.command;
     const que = NOMBRE_DOCUMENTO[doc];
+    const { este, el, aprobado } = frase(doc);
     const linea = leerResumen(d.summary).resumen.slice(0, 2).join(" · ");
 
     if (d.status === "saved" && accion === "si") {
+      if (doc === "ficha") {
+        await this.enviar(`${marca}\nEse pedido ya está enviado a Técnica.`);
+        return;
+      }
       // Ya aprobado: se vuelve a mandar, sin guardarlo otra vez.
       try {
         const r = await pedirDocumento(await tokenDeLaPersona(this.persona.userId), { tipo: doc, accion: "definitivo", entrada, huella });
         const llego = r.estado === "listo" && (await this.enviarArchivo(r, r.nombre, "Documento definitivo."));
-        await this.enviar(`${marca}\nEse ${que} ya estaba aprobado.${llego ? " Te lo mandé de nuevo." : " No pude mandarlo ahora: intenta en un momento."}`);
+        await this.enviar(`${marca}\n${este} ${que} ya estaba ${aprobado}.${llego ? " Te lo mandé de nuevo." : " No pude mandarlo ahora: intenta en un momento."}`);
       } catch (err) {
-        await this.enviar(`${marca}\nEse ${que} ya estaba aprobado, pero no pude mandarlo de nuevo. ${err instanceof Error ? err.message : ""}`);
+        await this.enviar(`${marca}\n${este} ${que} ya estaba ${aprobado}, pero no pude mandarlo de nuevo. ${err instanceof Error ? err.message : ""}`);
       }
       return;
     }
     if (d.status !== "pending") {
-      await this.enviar(`${marca}\n${d.status === "saved" ? `Ese ${que} ya está aprobado.` : "Ese borrador ya no está activo: usa el más reciente."} Si necesitas cambiar algo, dímelo y armo otro.`);
+      await this.enviar(`${marca}\n${d.status === "saved" ? `${este} ${que} ya está ${aprobado}.` : "Ese borrador ya no está activo: usa el más reciente."} Si necesitas cambiar algo, dímelo y armo otro.`);
       return;
     }
 
@@ -893,7 +899,7 @@ class Turno {
 
     if (accion === "cancelar") {
       if (!(await pasar("pending", "cancelled"))) return;
-      await this.recordar("legal", "assistant", `(Canceló el borrador del ${que}: ${linea}. No se guardó.)`);
+      await this.recordar("legal", "assistant", `(Canceló el borrador de ${el}: ${linea}. No se guardó.)`);
       await this.enviar(`${marca}\nCancelado. No guardé nada.`);
       return;
     }
@@ -904,7 +910,7 @@ class Turno {
     }
     if (accion === "corregir") {
       // Sigue vigente: la corrección se pone encima y sale una versión nueva.
-      await this.recordar("legal", "assistant", `(Quiere corregir el ${que}: ${linea}. Lo que diga ahora es la corrección.)`);
+      await this.recordar("legal", "assistant", `(Quiere corregir ${el}: ${linea}. Lo que diga ahora es la corrección.)`);
       await this.enviar(`${marca}\n¿Qué cambio? Dímelo por texto o audio y te mando la versión corregida.`);
       return;
     }
@@ -920,25 +926,32 @@ class Turno {
       const cambio = err instanceof ErrorDocumento && err.cambio;
       // Vuelve a quedar pendiente en los dos casos: la huella impide aprobar algo distinto de lo que vio.
       await pasar("saved", "pending");
-      await this.recordar("legal", "assistant", `(No se aprobó el ${que}: ${motivo})`);
+      await this.recordar("legal", "assistant", `(No se aprobó ${el}: ${motivo})`);
       await this.enviar(
         cambio
-          ? `${marca}\nNo lo aprobé: los datos cambiaron desde ese borrador. Escríbeme "arma el ${que} de nuevo" y te mando la versión al día.`
+          ? `${marca}\nNo lo aprobé: los datos cambiaron desde ese borrador. Escríbeme "arma ${el} de nuevo" y te mando la versión al día.`
           : `${marca}\nNo pude confirmar la aprobación: ${motivo} Toca Aprobar otra vez en un momento.`,
       );
       return;
     }
     if (r.registro) await this.db.from("whatsapp_team_drafts").update({ result_id: r.registro }).eq("id", d.id);
+    if (doc === "ficha") {
+      await this.recordar("legal", "assistant", `(Pedido enviado a Técnica: ${linea})`);
+      await this.enviar(`${marca}\nListo, pedido enviado. Técnica ya lo ve en su app; pregúntame luego si ya entregó la ficha.`);
+      return;
+    }
     const llego = await this.enviarArchivo(r, r.nombre, "Documento definitivo.");
     const guardado =
       doc === "cronograma"
         ? "Quedó guardado en Golden Legal, en Expedientes."
+        : doc === "carta"
+          ? "Quedó registrada en Golden Legal, pendiente de la firma de Gerencia. La versión por correo se baja en la app."
         : entrada.solicitud
           ? "Quedó registrado en Golden Legal como contrato generado."
           : "Como no sale de una separación, no queda registro en Golden Legal: guarda este archivo.";
-    await this.recordar("legal", "assistant", `(Aprobado el ${que}: ${linea})`);
+    await this.recordar("legal", "assistant", `(Se aprobó ${el}: ${linea})`);
     await this.enviar(
-      `${marca}\nListo, ${que} aprobado. ${guardado}${llego ? "" : " No pude mandarte el archivo: toca Aprobar otra vez y te lo reenvío."}`,
+      `${marca}\nListo, ${que} ${aprobado}. ${guardado}${llego ? "" : " No pude mandarte el archivo: toca Aprobar otra vez y te lo reenvío."}`,
     );
   }
 
