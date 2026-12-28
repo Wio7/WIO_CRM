@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 // Eric pasaron a ser atendidos como clientes. Esto falla si el webhook deja
 // de preguntarle primero a atenderEquipo.
 const state = vi.hoisted(() => ({ tareas: [] as Promise<unknown>[], tablas: [] as string[],
-  lineas: null as Record<string, unknown>[] | null, convs: [] as Record<string, unknown>[] }))
+  lineas: null as Record<string, unknown>[] | null, convs: [] as Record<string, unknown>[], validado: true }))
 const mocks = vi.hoisted(() => ({ atenderEquipo: vi.fn(), findExistingContact: vi.fn(), rpc: vi.fn(),
   ai: vi.fn(), flows: vi.fn(), automation: vi.fn(), push: vi.fn(), dispatch: vi.fn() }))
 
@@ -55,7 +55,7 @@ vi.mock('@supabase/supabase-js', () => ({ createClient: () => ({ rpc: mocks.rpc,
   if (tabla === 'conversations') return conversaciones()
   const b: Record<string, unknown> = { select: () => b, eq: (k: string, v: unknown) => (tabla === 'whatsapp_config'
     ? Promise.resolve({ data: state.lineas ? state.lineas.filter(l => l[k] === v) : [{ account_id: 'golden', user_id: 'admin', access_token: 'x' }], error: null })
-    : b), maybeSingle: () => Promise.resolve({ data: { id: 'contact', phone: '+51 922 222 222', name: 'Nombre CRM' }, error: null }) }
+    : b), maybeSingle: () => tabla === 'leads_validados' ? Promise.resolve({ data: state.validado ? { id: 'v' } : null, error: null }) : Promise.resolve({ data: { id: 'contact', phone: '+51 922 222 222', name: 'Nombre CRM' }, error: null }) }
   return b
 } }) }))
 
@@ -76,6 +76,7 @@ beforeEach(() => {
   state.tareas = []
   state.tablas = []
   state.lineas = null
+  state.validado = true
   state.convs = []
   mocks.rpc.mockImplementation(async (name: string) => ({ data: name === 'coexistence_conversation' ? { id: 'conversation' } : null, error: null }))
   mocks.findExistingContact.mockResolvedValue({ id: 'contact', phone: '51922222222', name: 'Nombre CRM' })
@@ -159,6 +160,18 @@ describe('webhook de WhatsApp: un hilo por línea', () => {
     state.convs = [{ id: 'vieja', account_id: 'cuenta', contact_id: 'contact', line_id: null }]
     await enviar('pnB')
     expect(state.convs.map(c => c.line_id)).toEqual([null, 'B'])
+  })
+  it('línea personal filtrada (129): un número fuera de la lista no crea nada ni llega a la IA o al equipo', async () => {
+    state.lineas = [{ ...linea('P', 'pnP', null, false), line_kind: 'personal', solo_validados: true, owner_user_id: 'asesor' }]
+    state.validado = false
+    await enviar('pnP')
+    expect(state.tablas).toEqual(['whatsapp_config', 'leads_validados'])
+    for (const spy of [mocks.atenderEquipo, mocks.findExistingContact, mocks.ai, mocks.flows, mocks.automation, mocks.push, mocks.dispatch]) expect(spy).not.toHaveBeenCalled()
+  })
+  it('línea personal filtrada (129): un lead validado entra a su hilo', async () => {
+    state.lineas = [{ ...linea('P', 'pnP', null, false), line_kind: 'personal', solo_validados: true, owner_user_id: 'asesor' }]
+    await enviar('pnP')
+    expect(state.convs.map(c => c.line_id)).toEqual(['P'])
   })
   it('el eco de la línea B resuelve el hilo con la línea B, nunca el de la A', async () => {
     state.lineas = [linea('A', 'pnA', null, true), linea('B', 'pnB', 'cobranzas', false)]

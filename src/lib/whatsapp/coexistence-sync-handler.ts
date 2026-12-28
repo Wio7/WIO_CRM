@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { decrypt } from './encryption'
 import { normalizePhone } from './phone-utils'
 import { parseMessageContent } from './message-content'
+import { lineaFiltrada, seGuarda } from './leads-validados'
 import { computeSyncStatus, dedupeMessages, isCoexistenceField, mapStateSync, mapSyncMessage, type SyncMessage, type SyncValue } from './coexistence-sync'
 
 interface Dependencies {
@@ -18,6 +19,8 @@ export async function processCoexistenceChange(db: SupabaseClient, field: string
   if (error) throw error
   if (configs?.length !== 1) return
   const config = configs[0]
+  // Línea personal filtrada (129): la agenda y el historial del teléfono no se guardan nunca.
+  if (lineaFiltrada(config) && field !== 'smb_message_echoes') return
   const contactCache = new Map<string, string>()
   async function contactFor(phone: string) {
     const normalized = normalizePhone(phone)
@@ -51,6 +54,7 @@ export async function processCoexistenceChange(db: SupabaseClient, field: string
     for (const thread of threads) {
       const messages = dedupeMessages(thread.messages)
       if (!messages.length) continue
+      if (!(await seGuarda(db, config, thread.id))) continue
       const contactId = await contactFor(thread.id)
       if (!contactId) continue
       const result = await deps.findConversation(config.account_id, config.user_id, contactId, config)
