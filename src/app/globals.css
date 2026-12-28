@@ -260,3 +260,6 @@ body:has([data-platform-admin-banner]) {
 .platform-dashboard:has([data-chat-abierto]) [data-tab-bar] {
   display: none;
 }
+
+/* Aviso de versión nueva (components/apps/aviso-actualizacion). */
+:root { --act-fondo: #0b1730; --act-detalle: #7cc4ff; --act-claro: #a9d8ff; --act-suave: #cfe0f5; }
