@@ -457,11 +457,19 @@ export function TemplateManager() {
     form.header_format !== 'none' && form.header_format !== 'text';
 
   async function handleHeaderImageFile(file: File) {
-    if (!['image/jpeg', 'image/png'].includes(file.type)) {
+    if (form.header_format === 'document') {
+      if (file.type !== 'application/pdf') {
+        toast.error('Header document must be a PDF.');
+        return;
+      }
+      if (file.size > MEDIA_MAX_BYTES_BY_KIND.document) {
+        toast.error('The PDF is over 16 MB.');
+        return;
+      }
+    } else if (!['image/jpeg', 'image/png'].includes(file.type)) {
       toast.error('Header image must be a JPEG or PNG.');
       return;
-    }
-    if (file.size > MEDIA_MAX_BYTES_BY_KIND.image) {
+    } else if (file.size > MEDIA_MAX_BYTES_BY_KIND.image) {
       toast.error(
         `Image is ${(file.size / 1024 / 1024).toFixed(1)} MB — Meta's limit is 5 MB.`,
       );
@@ -471,7 +479,7 @@ export function TemplateManager() {
     try {
       const { publicUrl } = await uploadAccountMedia('chat-media', file);
       setForm((f) => ({ ...f, header_media_url: publicUrl }));
-      toast.success('Image uploaded.');
+      toast.success('File uploaded.');
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Upload failed.');
     } finally {
@@ -803,12 +811,12 @@ export function TemplateManager() {
 
               {headerNeedsMedia && (
                 <div className="space-y-2 mt-2">
-                  {form.header_format === 'image' && (
+                  {(form.header_format === 'image' || form.header_format === 'document') && (
                     <div className="flex items-center gap-2">
                       <input
                         ref={headerFileRef}
                         type="file"
-                        accept="image/jpeg,image/png"
+                        accept={form.header_format === 'document' ? 'application/pdf' : 'image/jpeg,image/png'}
                         className="hidden"
                         onChange={(e) => {
                           const f = e.target.files?.[0];
@@ -828,10 +836,10 @@ export function TemplateManager() {
                         ) : (
                           <Upload className="h-3.5 w-3.5" />
                         )}
-                        Upload image
+                        {form.header_format === 'document' ? 'Upload PDF' : 'Upload image'}
                       </Button>
                       <span className="text-[11px] text-muted-foreground">
-                        JPEG or PNG, ≤5 MB
+                        {form.header_format === 'document' ? 'Sample PDF, ≤16 MB. Never use a real customer document.' : 'JPEG or PNG, ≤5 MB'}
                       </span>
                     </div>
                   )}
@@ -858,7 +866,7 @@ export function TemplateManager() {
                     {form.header_format === 'video' &&
                       ' Recommended: MP4 / 3GPP, ≤16 MB, ≤60 seconds.'}
                     {form.header_format === 'document' &&
-                      ' Recommended: PDF, ≤100 MB.'}
+                      ' PDF only, ≤16 MB.'}
                   </p>
                 </div>
               )}

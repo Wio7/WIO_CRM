@@ -132,6 +132,19 @@ describe('buildSendComponents — header', () => {
     });
   });
 
+  it('names the PDF on a document header', () => {
+    const components = buildSendComponents(
+      row({ header_type: 'document', header_media_url: 'https://x.com/s.pdf' }),
+      { headerMediaUrl: 'https://x.com/b.pdf', headerFilename: 'boleta-B001-7.pdf' },
+    );
+    expect(components[0]).toEqual({
+      type: 'header',
+      parameters: [
+        { type: 'document', document: { link: 'https://x.com/b.pdf', filename: 'boleta-B001-7.pdf' } },
+      ],
+    });
+  });
+
   it('uses an explicit headerMediaId override as the media id', () => {
     const components = buildSendComponents(
       row({ header_type: 'image', header_media_url: 'https://x.com/s.jpg' }),
