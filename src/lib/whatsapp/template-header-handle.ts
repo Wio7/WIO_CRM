@@ -3,15 +3,14 @@ import type { TemplatePayload } from '@/lib/whatsapp/template-validators'
 
 /**
  * Meta requires an `example.header_handle` (from the Resumable Upload
- * API) to create/edit a template with an IMAGE header — a plain public
+ * API) to create/edit a template with an IMAGE or DOCUMENT (PDF) header — a plain public
  * URL is not accepted at creation time. This helper turns the template's
  * `header_media_url` (whether the user uploaded a file or pasted a link)
  * into a handle and writes it onto the payload, so both the upload path
  * and the legacy URL path actually succeed.
  *
- * No-op unless the header is an image that has a URL but no handle yet.
- * Image-only for now (the #230 scope); video/document handles can follow
- * the same shape.
+ * No-op unless the header is an image or a PDF that has a URL but no
+ * handle yet. Video handles can follow the same shape.
  */
 
 // Meta's image-header sample limits.
@@ -22,14 +21,15 @@ export async function ensureImageHeaderHandle(
   payload: TemplatePayload,
   accessToken: string,
 ): Promise<void> {
-  if (payload.header_type !== 'image') return
+  const isDocument = payload.header_type === 'document'
+  if (payload.header_type !== 'image' && !isDocument) return
   if (payload.header_handle) return // already have one
   if (!payload.header_media_url) return // validator already requires url-or-handle
 
   const appId = process.env.META_APP_ID
   if (!appId) {
     throw new Error(
-      'Image-header templates need META_APP_ID set (used for Meta’s Resumable Upload). Add it to your environment, or remove the image header.',
+      `${isDocument ? 'Document' : 'Image'}-header templates need META_APP_ID set (used for Meta’s Resumable Upload). Add it to your environment, or remove the header.`,
     )
   }
 
@@ -39,10 +39,15 @@ export async function ensureImageHeaderHandle(
   try {
     res = await fetch(payload.header_media_url)
   } catch {
-    throw new Error('Could not fetch the header image URL. Make sure it is publicly reachable.')
+    throw new Error('Could not fetch the header file URL. Make sure it is publicly reachable.')
   }
   if (!res.ok) {
-    throw new Error(`Header image URL returned ${res.status}. It must be publicly reachable.`)
+    throw new Error(`Header file URL returned ${res.status}. It must be publicly reachable.`)
+  }
+
+  if (isDocument) {
+    payload.header_handle = await uploadPdfSample(res, appId, accessToken)
+    return
   }
 
   const contentType = (res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase()
@@ -71,4 +76,26 @@ export async function ensureImageHeaderHandle(
     bytes,
   })
   payload.header_handle = handle
+}
+
+// Same ceiling as the bucket the sample is uploaded to.
+const PDF_MAX_BYTES = 16 * 1024 * 1024
+
+async function uploadPdfSample(res: Response, appId: string, accessToken: string): Promise<string> {
+  const bytes = new Uint8Array(await res.arrayBuffer())
+  // Checked by content: a link that answers with an HTML page is the usual mistake.
+  if (new TextDecoder().decode(bytes.subarray(0, 5)) !== '%PDF-') {
+    throw new Error('Header document must be a PDF.')
+  }
+  if (bytes.byteLength > PDF_MAX_BYTES) {
+    throw new Error('Header document is over 16 MB.')
+  }
+  const { handle } = await uploadResumableMedia({
+    appId,
+    accessToken,
+    fileName: 'header.pdf',
+    mimeType: 'application/pdf',
+    bytes,
+  })
+  return handle
 }

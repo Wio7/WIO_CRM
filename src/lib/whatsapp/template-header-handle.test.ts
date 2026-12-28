@@ -78,4 +78,21 @@ describe('ensureImageHeaderHandle', () => {
     vi.stubGlobal('fetch', vi.fn(async () => imgResponse('image/png', 6 * 1024 * 1024)));
     await expect(ensureImageHeaderHandle(payload(), 'tok')).rejects.toThrow(/5 MB/);
   });
+
+  const pdf = (text: string) => vi.fn(async () => new Response(text));
+
+  it('derives the handle from a PDF for document headers', async () => {
+    vi.stubEnv('META_APP_ID', 'app-1');
+    vi.stubGlobal('fetch', pdf('%PDF-1.7 sample'));
+    const p = payload({ header_type: 'document' });
+    await ensureImageHeaderHandle(p, 'tok');
+    expect(vi.mocked(uploadResumableMedia).mock.calls[0][0]).toMatchObject({ mimeType: 'application/pdf', fileName: 'header.pdf' });
+    expect(p.header_handle).toBe('HANDLE123');
+  });
+
+  it('rejects a document link that is not a PDF', async () => {
+    vi.stubEnv('META_APP_ID', 'app-1');
+    vi.stubGlobal('fetch', pdf('<html>'));
+    await expect(ensureImageHeaderHandle(payload({ header_type: 'document' }), 'tok')).rejects.toThrow(/must be a PDF/);
+  });
 });
