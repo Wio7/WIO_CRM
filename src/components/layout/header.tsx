@@ -17,6 +17,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { BotonActualizar } from "@/components/apps/aviso-actualizacion";
 import { ModeToggle } from "@/components/layout/mode-toggle";
 
 const pageTitles: Record<string, string> = {
@@ -81,6 +82,7 @@ export function Header() {
       </div>
 
       <div className="flex items-center gap-1 sm:gap-2">
+        <BotonActualizar soloIcono size={20} className="flex h-10 w-10 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground" />
         <ModeToggle />
 
         <DropdownMenu>

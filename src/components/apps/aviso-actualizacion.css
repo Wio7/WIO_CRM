@@ -1,0 +1,57 @@
+/* Aviso "Hay una versión nueva": abajo al centro, por encima de todo, con los
+   colores de Golden (vino y dorado) aunque se muestre fuera de .tb-app. */
+.aviso-version {
+  position: fixed;
+  left: 50%;
+  bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: min(560px, calc(100vw - 24px));
+  padding: 12px 12px 12px 16px;
+  border-radius: 4px 4px 18px 4px;
+  background: var(--act-fondo, var(--tb-banda-oscura, #4c0712));
+  color: #fff;
+  box-shadow: 0 10px 24px rgb(0 0 0 / 0.18), 0 30px 70px rgb(0 0 0 / 0.18);
+  animation: aviso-version-entra 0.35s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.aviso-version-icono { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 999px; background: rgb(255 255 255 / 0.12); color: var(--act-claro, var(--tb-detalle-claro, #e6c877)); }
+.aviso-version-texto { flex: 1; min-width: 0; display: grid; gap: 2px; font-size: 13px; line-height: 1.3; }
+.aviso-version-texto strong { font-size: 15px; }
+.aviso-version-texto span { color: var(--act-suave, var(--tb-sobre-banda-suave, #e9d8dc)); }
+.aviso-version-boton {
+  flex: none;
+  padding: 10px 16px;
+  border-radius: 0 0 18px 0;
+  background: var(--act-detalle, var(--tb-detalle, #c9a23f));
+  color: var(--act-fondo, var(--tb-banda-oscura, #4c0712));
+  font-weight: 700;
+  font-size: 14px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.aviso-version-boton:hover { background: var(--act-claro, var(--tb-detalle-claro, #e6c877)); }
+.aviso-version-cerrar { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 999px; color: #fff; opacity: 0.75; cursor: pointer; }
+.aviso-version-cerrar:hover { opacity: 1; background: rgb(255 255 255 / 0.12); }
+@keyframes aviso-version-entra { from { opacity: 0; transform: translate(-50%, 16px); } to { opacity: 1; transform: translate(-50%, 0); } }
+/* En celular va encima de la barra de abajo. */
+@media (max-width: 899px) {
+  .aviso-version { bottom: calc(84px + env(safe-area-inset-bottom, 0px)); flex-wrap: wrap; }
+  .aviso-version-texto { flex-basis: calc(100% - 100px); }
+  .aviso-version-boton { flex: 1; text-align: center; }
+}
+
+/* Respuesta corta del botón: "Ya tienes la última versión". */
+.aviso-version--corto { width: auto; max-width: calc(100vw - 24px); padding: 12px 20px; font-size: 14px; white-space: nowrap; }
+
+/* Botón fijo "Actualizar app": el color y la forma los pone la clase de cada app. */
+.act-boton { position: relative; cursor: pointer; }
+.act-boton:disabled { cursor: progress; }
+.act-punto { flex: none; width: 9px; height: 9px; border-radius: 999px; background: #ff4d3d; box-shadow: 0 0 0 2px rgb(255 255 255 / 0.85); }
+.act-boton[aria-label] .act-punto { position: absolute; top: 5px; right: 5px; }
+.act-gira { animation: act-gira 0.9s linear infinite; }
+@keyframes act-gira { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .act-gira, .aviso-version { animation: none; } }
+@media print { .aviso-version, .act-boton { display: none !important; } }

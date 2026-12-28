@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Inter } from "next/font/google";
 import Script from "next/script";
 import "./globals.css";
+import { AvisoActualizacion } from "@/components/apps/aviso-actualizacion";
 import { ThemeProvider } from "@/hooks/use-theme";
 import { ThemedToaster } from "@/components/themed-toaster";
 import { AuthProvider } from "@/hooks/use-auth";
@@ -119,6 +120,7 @@ export default function RootLayout({
           </AuthProvider>
           <ThemedToaster />
         </ThemeProvider>
+        <AvisoActualizacion />
       </body>
     </html>
   );
